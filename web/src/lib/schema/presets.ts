@@ -1,4 +1,4 @@
-import type { ProfileConfigV1 } from './profile';
+import { createDefaultProfile, type ProfileConfigV1 } from './profile';
 
 export interface ThemePreset {
   id: string;
