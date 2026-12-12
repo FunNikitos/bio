@@ -1,23 +1,61 @@
 <script lang="ts">
+  import { BAND_COUNT } from '../../engine/effects/audioAnalysis';
   import type { ProfileConfigV1 } from '../../schema/profile';
 
   interface Props {
     profile: ProfileConfigV1;
-    pulseLevel?: number;
+    spectrum?: number[];
   }
 
-  let { profile, pulseLevel = 0 }: Props = $props();
+  let { profile, spectrum = [] }: Props = $props();
   let expanded = $state(false);
 
   const av = $derived(profile.avatar);
+  const showRing = $derived(profile.audio.enabled && profile.audio.tracks.length > 0 &&
+    profile.audio.visualizer === 'ring' && profile.layout.cornerWidgets.audio !== 'hidden');
+  const radius = $derived(Math.min(200, Math.max(64, av.size)) / 2);
+  const rays = $derived.by(() => {
+    if (!showRing) return [];
+    return Array.from({ length: BAND_COUNT * 2 }, (_, index) => {
+      // Mirror the same frequencies on each side and follow square/rounded frames.
+      const band = index < BAND_COUNT ? index : 2 * BAND_COUNT - 1 - index;
+      const angle = (index + 0.5) * 180 / BAND_COUNT;
+      let edge = radius;
+      if (av.shape === 'square' || av.shape === 'rounded') {
+        const corner = av.shape === 'square' ? 6 : 22;
+        const inset = radius - corner;
+        const radians = angle * Math.PI / 180;
+        const x = Math.abs(Math.sin(radians));
+        const y = Math.abs(Math.cos(radians));
+        edge = radius / Math.max(x, y);
+        if (edge * Math.min(x, y) > inset) {
+          edge = inset * (x + y) + Math.sqrt(Math.max(0, corner ** 2 - (inset * (x - y)) ** 2));
+        }
+      }
+      return { angle, band, start: radius - edge - 4 };
+    });
+  });
   const initials = $derived(
     (profile.identity.displayName || profile.identity.username || 'B').trim().slice(0, 2).toUpperCase()
   );
 </script>
 
 {#if av.visible}
-  <div class="bio-avatar-wrap" style={pulseLevel > 0 ? `--pulse:${pulseLevel}` : undefined}>
-    {#if av.decoration !== 'none'}
+  <div class="bio-avatar-wrap" class:with-spectrum={showRing}>
+    {#if showRing}
+      <svg class="av-spectrum" viewBox={`0 0 ${radius * 2} ${radius * 2}`} aria-hidden="true">
+        {#each rays as ray}
+          {@const level = spectrum[ray.band] ?? 0}
+          <line
+            x1={radius} x2={radius} y1={ray.start} y2={ray.start - 2 - level * 9}
+            transform={`rotate(${ray.angle} ${radius} ${radius})`}
+            stroke={`color-mix(in srgb, var(--bio-fx1) ${100 - ray.band * 100 / (BAND_COUNT - 1)}%, var(--bio-fx2))`}
+            opacity={0.45 + level * 0.55}
+          />
+        {/each}
+      </svg>
+    {/if}
+    {#if av.decoration !== 'none' && !(showRing && av.decoration === 'aurora-halo')}
       <div class="av-deco av-deco-{av.decoration}" aria-hidden="true">
         {#if av.decoration === 'custom' && av.customDecorationUrl}
           <img src={av.customDecorationUrl} alt="" />
@@ -68,6 +106,19 @@
 {/if}
 
 <style>
+  .with-spectrum { margin-block: 4px; }
+  .av-spectrum {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+    z-index: 1;
+    stroke-linecap: round;
+    stroke-width: 2.4px;
+    filter: drop-shadow(0 0 3px color-mix(in srgb, var(--bio-fx1) 35%, transparent));
+  }
   .av-frame {
     width: 100%;
     height: 100%;
@@ -182,6 +233,9 @@
     border: 1px solid rgba(255, 255, 255, 0.25);
     background: rgba(20, 20, 28, 0.85);
     cursor: pointer;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .deco-ring { animation: none; }
   }
   @keyframes spinSlow {
     from { transform: rotate(0deg); }

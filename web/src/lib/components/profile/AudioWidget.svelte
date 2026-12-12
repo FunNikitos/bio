@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tick } from 'svelte';
+  import { BAND_COUNT, observeAudio } from '../../engine/effects/audioAnalysis';
   import type { AudioTrack, ProfileConfigV1 } from '../../schema/profile';
   import { activeLrcIndex, parseLrc } from '../../engine/effects/lrcParser';
 
@@ -8,23 +10,37 @@
     videoEl: HTMLVideoElement | null;
     volume?: number;
     muted?: boolean;
+    spectrum?: number[];
+    motionPaused?: boolean;
   }
 
-  let { profile, entered, videoEl, volume = $bindable(0.6), muted = $bindable(false) }: Props = $props();
+  let {
+    profile, entered, videoEl, motionPaused = false, volume = $bindable(0.6), muted = $bindable(false), spectrum = $bindable([])
+  }: Props = $props();
 
   let audioEl = $state<HTMLAudioElement | null>(null);
   let trackIdx = $state(0);
   let playing = $state(false);
+  let reducedMotion = $state(false);
   let currentTime = $state(0);
   let duration = $state(0);
-  let vizBars = $state<number[]>(Array.from({ length: 18 }, () => 18));
+  let waveform = $state.raw<number[]>([]);
+  let pulse = $state(0);
+  let pageHidden = $state(false);
+  let failed = $state(false);
+  let requestedAutoplay = false;
+  const baseline = Array<number>(BAND_COUNT).fill(0);
+  const position = $derived(duration > 0 ? Math.min(1, currentTime / duration) : 0);
 
   const tracks = $derived(profile.audio.tracks);
   const currentTrack: AudioTrack | null = $derived(tracks[trackIdx] ?? tracks[0] ?? null);
   const lrcLines = $derived(currentTrack?.lrcText ? parseLrc(currentTrack.lrcText) : []);
   const activeLyric = $derived(activeLrcIndex(lrcLines, currentTime));
 
-  const STATIC_WAVE = [34, 52, 76, 68, 92, 84, 70, 96, 88, 62, 78, 94, 82, 58, 72, 64, 48, 38];
+  const showWave = $derived(profile.audio.visualizer === 'waveform');
+  const showBars = $derived(profile.audio.visualizer === 'bars' ||
+    (profile.audio.visualizer === 'ring' && !profile.avatar.visible));
+  const levels = $derived(showWave ? waveform : spectrum);
 
   $effect(() => {
     volume = Math.min(1, Math.max(0.05, profile.audio.defaultVolume / 100));
@@ -32,48 +48,85 @@
 
   $effect(() => {
     if (!audioEl) return;
+    audioEl.muted = muted;
     audioEl.volume = muted ? 0 : volume;
   });
 
   $effect(() => {
-    if (!entered || !profile.audio.enabled || !profile.audio.autoplayOnEnter || !currentTrack || !audioEl) return;
+    if (!entered || !profile.audio.enabled || !profile.audio.autoplayOnEnter || !audioEl) {
+      requestedAutoplay = false;
+      return;
+    }
+    // Changing the selected track must not retrigger shuffle or resume a paused playlist.
+    if (requestedAutoplay || !currentTrack?.url) return;
+    requestedAutoplay = true;
     if (profile.audio.shuffle && tracks.length > 1) {
       trackIdx = Math.floor(Math.random() * tracks.length);
+      void tick().then(() => play());
+    } else {
+      play();
     }
-    void audioEl.play().then(() => { playing = true; }).catch(() => {});
   });
 
   $effect(() => {
-    if (!playing || profile.audio.visualizer === 'off') return;
-    const id = window.setInterval(() => {
-      vizBars = vizBars.map((_, idx) => 22 + Math.round(Math.abs(Math.sin(Date.now() / 160 + idx * 0.7)) * 74));
-    }, 90);
-    return () => clearInterval(id);
+    const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => {
+      reducedMotion = preference.matches;
+      pageHidden = document.hidden;
+    };
+    update();
+    preference.addEventListener('change', update);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      preference.removeEventListener('change', update);
+      document.removeEventListener('visibilitychange', update);
+    };
   });
 
-  function togglePlay() {
-    if (!audioEl || !currentTrack) return;
-    if (playing) {
-      audioEl.pause();
-      playing = false;
-    } else {
-      void audioEl.play().then(() => {
-        playing = true;
-        if (profile.audio.syncVideoWithAudio && videoEl && Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
-          videoEl.currentTime = audioEl!.currentTime % videoEl.duration;
-          void videoEl.play().catch(() => {});
-        }
-      }).catch(() => {});
-    }
+  $effect(() => {
+    const el = audioEl;
+    if (!el || !entered || !playing || muted || !volume || pageHidden || reducedMotion || motionPaused || !currentTrack?.url) return;
+    if (profile.audio.visualizer === 'off' && !profile.audio.beatShake) return;
+    const stop = observeAudio(el, frame => {
+      spectrum = frame.spectrum;
+      waveform = frame.waveform;
+      pulse = frame.pulse;
+    });
+    return () => {
+      stop();
+      spectrum = [];
+      waveform = [];
+      pulse = 0;
+    };
+  });
+
+  function play(sync = false) {
+    const el = audioEl;
+    if (!el || !currentTrack?.url) return;
+    failed = false;
+    void el.play().then(() => {
+      if (sync && profile.audio.syncVideoWithAudio && videoEl && Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
+        videoEl.currentTime = el.currentTime % videoEl.duration;
+      }
+    }).catch(() => {
+      // Autoplay may require a gesture. A native media error is reported separately.
+      if (el === audioEl && el.error) failed = true;
+    });
   }
 
-  function stepTrack(delta: number) {
+  function togglePlay() {
+    if (!audioEl) return;
+    if (audioEl.paused) play(true);
+    else audioEl.pause();
+  }
+
+  async function stepTrack(delta: number, resume = playing) {
     if (tracks.length <= 1) return;
     trackIdx = (trackIdx + delta + tracks.length) % tracks.length;
-    currentTime = 0;
-    if (playing) {
-      queueMicrotask(() => { void audioEl?.play().catch(() => {}); });
-    }
+    currentTime = duration = 0;
+    failed = false;
+    await tick();
+    if (resume) play();
   }
 
   function seekTo(val: string) {
@@ -96,12 +149,16 @@
 {#if profile.audio.enabled && currentTrack}
   <audio
     bind:this={audioEl}
-    src={currentTrack.url}
+    src={currentTrack.url || undefined}
     loop={tracks.length === 1}
-    preload="metadata"
+    preload={entered ? 'metadata' : 'none'}
+    onplaying={() => { playing = true; failed = false; }}
+    onpause={() => { playing = false; }}
+    onemptied={() => { playing = false; currentTime = duration = 0; failed = false; }}
+    onerror={() => { playing = false; failed = true; }}
     ontimeupdate={() => { if (audioEl) currentTime = audioEl.currentTime; }}
-    onloadedmetadata={() => { if (audioEl) duration = audioEl.duration; }}
-    onended={() => { if (tracks.length > 1) stepTrack(1); }}
+    ondurationchange={() => { if (audioEl) duration = Number.isFinite(audioEl.duration) ? audioEl.duration : 0; }}
+    onended={() => { if (tracks.length > 1) void stepTrack(1, true); }}
   ></audio>
 
   {#if profile.audio.playerStyle !== 'hidden'}
@@ -124,7 +181,11 @@
         />
       </div>
     {:else}
-      <div class="audio-card" class:is-beat={playing && profile.audio.beatShake}>
+      <div
+        class="audio-card"
+        class:is-beat={profile.audio.beatShake && !reducedMotion && !motionPaused}
+        style:--pulse={profile.audio.beatShake ? pulse : 0}
+      >
         <div class="audio-row-main">
           {#if currentTrack.coverUrl}
             <img src={currentTrack.coverUrl} alt={currentTrack.title} class="audio-cover" />
@@ -144,33 +205,37 @@
                 type="range"
                 min="0"
                 max="1000"
-                value={duration > 0 ? Math.round((currentTime / duration) * 1000) : 0}
+                value={Math.round(position * 1000)}
+                disabled={!duration}
+                aria-valuetext={fmt(currentTime) + ' / ' + fmt(duration)}
                 aria-label="Позиция трека"
                 oninput={(e) => seekTo((e.target as HTMLInputElement).value)}
               />
               <span>{fmt(duration)}</span>
               <div class="audio-controls">
-                <button type="button" class="ctrl-btn" aria-label="Предыдущий трек" onclick={() => stepTrack(-1)} disabled={tracks.length <= 1}>⏮</button>
-                <button type="button" class="ctrl-btn play-main" aria-label={playing ? 'Пауза' : 'Воспроизвести'} onclick={togglePlay}>
-                  {playing ? '⏸' : '▶'}
+                <button type="button" class="ctrl-btn" aria-label="Предыдущий трек" onclick={() => stepTrack(-1)} disabled={tracks.length <= 1}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h3v16H4zm16 0L8 12l12 8z" /></svg>
                 </button>
-                <button type="button" class="ctrl-btn" aria-label="Следующий трек" onclick={() => stepTrack(1)} disabled={tracks.length <= 1}>⏭</button>
+                <button type="button" class="ctrl-btn play-main" aria-label={playing ? 'Пауза' : 'Воспроизвести'} onclick={togglePlay} disabled={!currentTrack.url}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d={playing ? 'M5 4h5v16H5zm9 0h5v16h-5z' : 'M6 3l15 9-15 9z'} /></svg>
+                </button>
+                <button type="button" class="ctrl-btn" aria-label="Следующий трек" onclick={() => stepTrack(1)} disabled={tracks.length <= 1}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 4h3v16h-3zM4 4l12 8-12 8z" /></svg>
+                </button>
               </div>
             </div>
           </div>
         </div>
 
-        {#if profile.audio.visualizer === 'bars'}
-          <div class="viz-bars" aria-hidden="true">
-            {#each vizBars as h}
-              <span style="height:{playing ? h : 16}%"></span>
-            {/each}
-          </div>
-        {:else if profile.audio.visualizer === 'waveform'}
-          <div class="viz-wave" aria-hidden="true">
-            {#each STATIC_WAVE as h, i}
-              {@const ratio = duration > 0 ? currentTime / duration : 0}
-              <span class:passed={i < ratio * STATIC_WAVE.length} style="height:{h}%"></span>
+        {#if failed || !currentTrack.url}
+          <div class="audio-notice" role="status">{failed ? 'Не удалось воспроизвести трек' : 'У трека нет ссылки на аудио'}</div>
+        {:else if showBars || showWave}
+          <div class={showWave ? 'viz-wave' : 'viz-bars'} aria-hidden="true">
+            {#each levels.length ? levels : baseline as level, i}
+              <span
+                class:passed={i < position * BAND_COUNT}
+                style:height={(12 + Math.round(88 * level)) + '%'}
+              ></span>
             {/each}
           </div>
         {/if}
@@ -219,7 +284,28 @@
     gap: 8px;
   }
   .audio-card.is-beat {
-    animation: audioBeat 0.7s ease-in-out infinite;
+    transform: scale(calc(1 + var(--pulse, 0) * 0.014));
+    transition: transform 55ms ease-out;
+  }
+  .audio-notice { font-size: 0.8rem; color: var(--bio-text-muted); }
+  .viz-bars, .viz-wave {
+    display: flex;
+    align-items: flex-end;
+    gap: clamp(2px, 0.65cqw, 5px);
+    height: 28px;
+    pointer-events: none;
+  }
+  .viz-wave { align-items: center; }
+  .viz-bars span, .viz-wave span {
+    flex: 1;
+    border-radius: 999px;
+    background: linear-gradient(to top, var(--bio-fx1), var(--bio-fx2));
+    transition: height 60ms linear;
+  }
+  .viz-wave span { background: color-mix(in srgb, var(--bio-text) 35%, transparent); }
+  .viz-wave span.passed {
+    background: var(--bio-accent);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--bio-accent) 30%, transparent);
   }
   .audio-row-main {
     display: flex;
@@ -271,11 +357,13 @@
     font-size: 0.9rem;
     padding: 0;
   }
+  .ctrl-btn svg { width: 15px; height: 15px; fill: currentColor; }
+  .ctrl-btn:hover:not(:disabled), .ctrl-btn:focus-visible { color: var(--bio-accent); }
   .ctrl-btn:disabled { opacity: 0.35; cursor: default; }
   .ctrl-btn.play-main {
     width: 32px;
     height: 32px;
-    font-size: 1.1rem;
+    background: color-mix(in srgb, var(--bio-text) 14%, transparent);
     color: var(--bio-text);
   }
   .audio-seek-row {
@@ -293,7 +381,7 @@
     width: 100%;
     accent-color: var(--bio-accent);
   }
-  @media (max-width: 480px) {
+  @container bio-profile (max-width: 480px) {
     .audio-card { padding: 12px; }
     .audio-row-main { gap: 10px; }
     .audio-cover { width: 52px; height: 52px; }
@@ -313,8 +401,8 @@
   .lyrics-box p { margin: 2px 0; transition: color 0.15s ease; }
   .lyrics-box p.active { color: var(--bio-accent); font-weight: 600; }
 
-  @keyframes audioBeat {
-    0%, 100% { transform: scale(1); }
-    50% { transform: scale(1.012); }
+  @media (prefers-reduced-motion: reduce) {
+    .audio-card.is-beat { transform: none; }
+    .audio-card, .viz-wave span, .viz-bars span, .lyrics-box p { transition: none; }
   }
 </style>

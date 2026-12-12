@@ -40,19 +40,11 @@ export type EntranceAnimation =
   | 'unfold'
   | 'cascade';
 
-export type ParticleEffect =
-  | 'none'
-  | 'snow'
-  | 'rain'
-  | 'diagonal-rain'
-  | 'stars'
-  | 'embers'
-  | 'fireflies'
-  | 'matrix'
-  | 'sakura'
-  | 'bubbles'
-  | 'confetti'
-  | 'geometric';
+export const PARTICLE_EFFECTS = [
+  'none', 'snow', 'rain', 'diagonal-rain', 'stars', 'embers', 'fireflies', 'matrix',
+  'sakura', 'bubbles', 'confetti', 'geometric', 'aurora', 'meteors', 'bokeh', 'ribbons', 'ripples', 'prisms'
+] as const;
+export type ParticleEffect = typeof PARTICLE_EFFECTS[number];
 
 export type BackgroundFilter = 'none' | 'blur' | 'dots' | 'grain' | 'vignette' | 'night' | 'old-tv';
 
@@ -72,7 +64,9 @@ export type UsernameEffect =
   | 'fuzzy'
   | 'outline'
   | 'shadow3d'
-  | 'heartbeat';
+  | 'heartbeat'
+  | 'chrome'
+  | 'marker';
 
 export type BioEffect =
   | 'none'
@@ -84,7 +78,9 @@ export type BioEffect =
   | 'wave'
   | 'typewriter'
   | 'scramble'
-  | 'fade-lines';
+  | 'fade-lines'
+  | 'chrome'
+  | 'marker';
 
 export type CursorTrail =
   | 'none'
@@ -326,6 +322,7 @@ export interface ProfileConfigV1 {
       color2: string;
       gradientAngle: number;
       mediaUrl: string;
+      mobileVideoUrl?: string;
       posterUrl: string;
       videoMuted: boolean;
       videoOpacity: number;
@@ -337,6 +334,7 @@ export interface ProfileConfigV1 {
       filter: BackgroundFilter;
       particleEffect: ParticleEffect;
       particleIntensity: number;
+      particleSpeed?: number;
     };
     usernameEffect: UsernameEffect;
     bioEffect: BioEffect;
@@ -375,6 +373,7 @@ export interface ProfileConfigV1 {
   };
   links: {
     linkStyle: LinkStyle;
+    mobileLinkStyle?: LinkStyle | 'inherit';
     iconStyle: IconStyle;
     iconSizePx: number;
     monochromeIcons: boolean;
@@ -530,6 +529,7 @@ export function createDefaultProfile(): ProfileConfigV1 {
         color2: '#1f1135',
         gradientAngle: 145,
         mediaUrl: '',
+        mobileVideoUrl: '',
         posterUrl: '',
         videoMuted: true,
         videoOpacity: 85,
@@ -540,7 +540,8 @@ export function createDefaultProfile(): ProfileConfigV1 {
         fit: 'cover',
         filter: 'dots',
         particleEffect: 'stars',
-        particleIntensity: 1
+        particleIntensity: 1,
+        particleSpeed: 1
       },
       usernameEffect: 'glow',
       bioEffect: 'none',
@@ -579,6 +580,7 @@ export function createDefaultProfile(): ProfileConfigV1 {
     },
     links: {
       linkStyle: 'pills',
+      mobileLinkStyle: 'inherit',
       iconStyle: 'soft',
       iconSizePx: 38,
       monochromeIcons: false,
@@ -664,10 +666,21 @@ export function cloneProfile(profile: ProfileConfigV1): ProfileConfigV1 {
   return JSON.parse(JSON.stringify(profile)) as ProfileConfigV1;
 }
 
+export function clampParticleSetting(value: number | undefined, min: number, max: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : 1;
+}
+
 export function normalizeProfile(raw: unknown): ProfileConfigV1 {
   const base = createDefaultProfile();
   if (!raw || typeof raw !== 'object') return base;
   const src = raw as Partial<ProfileConfigV1>;
+  const background = { ...base.effects.background, ...(src.effects?.background ?? {}) };
+  if (!PARTICLE_EFFECTS.includes(background.particleEffect)) background.particleEffect = 'none';
+  background.particleIntensity = clampParticleSetting(background.particleIntensity, 0.2, 2.5);
+  background.particleSpeed = clampParticleSetting(background.particleSpeed, 0.25, 2);
+  background.mobileVideoUrl = typeof background.mobileVideoUrl === 'string' ? background.mobileVideoUrl.trim() : '';
+  const mobileLinkStyle = src.links?.mobileLinkStyle;
+  const validLinkStyles: readonly unknown[] = ['icons', 'pills', 'minimal', 'outline', 'cards'];
   return {
     schemaVersion: 1,
     meta: { ...base.meta, ...(src.meta ?? {}) },
@@ -694,7 +707,7 @@ export function normalizeProfile(raw: unknown): ProfileConfigV1 {
       ...base.effects,
       ...(src.effects ?? {}),
       splash: { ...base.effects.splash, ...(src.effects?.splash ?? {}) },
-      background: { ...base.effects.background, ...(src.effects?.background ?? {}) },
+      background,
       typewriter: {
         ...base.effects.typewriter,
         ...(src.effects?.typewriter ?? {}),
@@ -712,6 +725,7 @@ export function normalizeProfile(raw: unknown): ProfileConfigV1 {
     links: {
       ...base.links,
       ...(src.links ?? {}),
+      mobileLinkStyle: validLinkStyles.includes(mobileLinkStyle) ? mobileLinkStyle : 'inherit',
       items: Array.isArray(src.links?.items) ? src.links.items : base.links.items
     },
     badges: {

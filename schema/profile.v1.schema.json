@@ -202,6 +202,7 @@
             "color2": { "type": "string" },
             "gradientAngle": { "type": "integer", "minimum": 0, "maximum": 360 },
             "mediaUrl": { "type": "string" },
+            "mobileVideoUrl": { "type": "string", "description": "Optional smaller video for profile widths up to 600 CSS px." },
             "posterUrl": { "type": "string" },
             "videoMuted": { "type": "boolean" },
             "videoOpacity": { "type": "integer", "minimum": 10, "maximum": 100 },
@@ -213,18 +214,19 @@
             "filter": { "type": "string", "enum": ["none", "blur", "dots", "grain", "vignette", "night", "old-tv"] },
             "particleEffect": {
               "type": "string",
-              "enum": ["none", "snow", "rain", "diagonal-rain", "stars", "embers", "fireflies", "matrix", "sakura", "bubbles", "confetti", "geometric"]
+              "enum": ["none", "snow", "rain", "diagonal-rain", "stars", "embers", "fireflies", "matrix", "sakura", "bubbles", "confetti", "geometric", "aurora", "meteors", "bokeh", "ribbons", "ripples", "prisms"]
             },
-            "particleIntensity": { "type": "number", "minimum": 0.2, "maximum": 2.5 }
+            "particleIntensity": { "type": "number", "minimum": 0.2, "maximum": 2.5 },
+            "particleSpeed": { "type": "number", "minimum": 0.25, "maximum": 2, "default": 1 }
           }
         },
         "usernameEffect": {
           "type": "string",
-          "enum": ["none", "glow", "neon", "rainbow", "gradient", "flow", "shine", "glitch", "wave", "sparkle", "typewriter", "scramble", "fuzzy", "outline", "shadow3d", "heartbeat"]
+          "enum": ["none", "glow", "neon", "rainbow", "gradient", "flow", "shine", "glitch", "wave", "sparkle", "typewriter", "scramble", "fuzzy", "outline", "shadow3d", "heartbeat", "chrome", "marker"]
         },
         "bioEffect": {
           "type": "string",
-          "enum": ["none", "glow", "gradient", "rainbow", "shine", "glitch", "wave", "typewriter", "scramble", "fade-lines"]
+          "enum": ["none", "glow", "gradient", "rainbow", "shine", "glitch", "wave", "typewriter", "scramble", "fade-lines", "chrome", "marker"]
         },
         "extraNameGlow": { "type": "boolean" },
         "effectColor1": { "type": "string" },
@@ -292,6 +294,7 @@
       "required": ["items"],
       "properties": {
         "linkStyle": { "type": "string", "enum": ["icons", "minimal", "outline", "cards", "pills"] },
+        "mobileLinkStyle": { "type": "string", "enum": ["inherit", "icons", "minimal", "outline", "cards", "pills"], "default": "inherit" },
         "iconStyle": { "type": "string", "enum": ["plain", "soft", "circle", "outline"] },
         "iconSizePx": { "type": "integer", "minimum": 24, "maximum": 56 },
         "monochromeIcons": { "type": "boolean" },

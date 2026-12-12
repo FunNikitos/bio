@@ -60,21 +60,22 @@
     </div>
   {:else if draft.layout.pageMode === 'terminal'}
     <div class="adm-grid3">
-      <label>Имя промпта
+      <label>Имя в строке терминала
         <input type="text" maxlength="24" bind:value={draft.layout.terminalMode.promptName} oninput={onMutate} />
       </label>
       <label>Цвет терминала
         <select bind:value={draft.layout.terminalMode.theme} onchange={onMutate}>
-          <option value="accent">Accent</option>
-          <option value="green">Green</option>
-          <option value="amber">Amber</option>
-          <option value="white">White</option>
+          <option value="accent">Акцент темы</option>
+          <option value="green">Зелёный</option>
+          <option value="amber">Янтарный</option>
+          <option value="white">Белый</option>
         </select>
       </label>
-      <label>Скорость: {draft.layout.terminalMode.typingSpeed}
-        <input type="range" min="1" max="10" step="1" bind:value={draft.layout.terminalMode.typingSpeed} oninput={onMutate} />
+      <label>Печать команд: {draft.layout.terminalMode.typingSpeed || 'выкл.'}
+        <input type="range" min="0" max="10" step="1" bind:value={draft.layout.terminalMode.typingSpeed} oninput={onMutate} />
       </label>
     </div>
+    <p class="adm-hint">Команды показывают только данные профиля. Выберите команду или введите её вручную. Стрелки ↑ и ↓ листают историю, clear очищает её.</p>
   {/if}
 </div>
 
@@ -92,12 +93,13 @@
     </label>
     <label>Заливка поверхности
       <select bind:value={draft.layout.cardSurfacePattern} onchange={onMutate}>
-        <option value="solid">Solid</option>
-        <option value="gradient">Gradient</option>
-        <option value="aurora">Aurora</option>
-        <option value="grid">Grid</option>
-        <option value="dots">Dots</option>
-        <option value="glow">Glow</option>
+          <option value="solid">Однотонная</option>
+          <option value="gradient">Градиент</option>
+          <option value="aurora">Сияние</option>
+          <option value="grid">Сетка</option>
+          <option value="dots">Точки</option>
+          <option value="glow">Свечение</option>
+          <option value="mesh">Цветная сетка</option>
       </select>
     </label>
   </div>
@@ -153,9 +155,9 @@
       <label>Анимация рамки
         <select bind:value={draft.layout.borderAnimated} onchange={onMutate}>
           <option value="none">Нет</option>
-          <option value="two-corners">Two Corners</option>
-          <option value="single-line">Single Line</option>
-          <option value="rainbow">Rainbow</option>
+          <option value="two-corners">Два угла</option>
+          <option value="single-line">Бегущий луч</option>
+          <option value="rainbow">Радужная рамка</option>
         </select>
       </label>
     </div>
@@ -164,7 +166,7 @@
 
 <div class="adm-group">
   <h3>3D-наклон, анимация входа и угловые виджеты</h3>
-  <div class="adm-grid3">
+  <div class="adm-grid2">
     <label>Анимация появления
       <select bind:value={draft.layout.entranceAnimation} onchange={onMutate}>
         <option value="none">None</option>
@@ -180,6 +182,14 @@
         <option value="spin">Spin</option>
         <option value="unfold">Unfold</option>
         <option value="cascade">Cascade</option>
+      </select>
+    </label>
+    <label>Появление элементов по очереди
+      <select bind:value={draft.layout.elementsStagger} onchange={onMutate}>
+        <option value="none">Выкл</option>
+        <option value="rise-up">Мягкий подъём</option>
+        <option value="building-blocks">По слоям</option>
+        <option value="pop-in">Лёгкое увеличение</option>
       </select>
     </label>
     <label>Наведение на карточку

@@ -5,8 +5,8 @@ export function computeTiltAngles(
   strength: number
 ): { rx: number; ry: number } {
   if (rect.width <= 0 || rect.height <= 0) return { rx: 0, ry: 0 };
-  const dx = (clientX - rect.left) / rect.width - 0.5;
-  const dy = (clientY - rect.top) / rect.height - 0.5;
+  const dx = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)) - 0.5;
+  const dy = Math.min(1, Math.max(0, (clientY - rect.top) / rect.height)) - 0.5;
   const maxDeg = Math.min(14, Math.max(2, strength * 1.35));
   const rx = Number((-dy * 2 * maxDeg).toFixed(2));
   const ry = Number((dx * 2 * maxDeg).toFixed(2));
@@ -36,23 +36,33 @@ export function attachTilt(
     return () => {};
   }
 
+  // A phone preview has its own viewport. Editing the sidebar should never rotate the card.
+  const preview = el.closest<HTMLElement>('.bio-root.is-preview');
+  const target = mode === 'screen' ? preview ?? window : el;
   const onMove = (e: PointerEvent) => {
-    const rect =
-      mode === 'screen'
-        ? { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight }
-        : el.getBoundingClientRect();
+    if (e.pointerType === 'touch') {
+      clear();
+      return;
+    }
+    const rect = target instanceof HTMLElement
+      ? target.getBoundingClientRect()
+      : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
     const { rx, ry } = computeTiltAngles(e.clientX, e.clientY, rect, strength);
     el.style.setProperty('--tilt-x', `${rx}deg`);
     el.style.setProperty('--tilt-y', `${ry}deg`);
   };
 
-  const target: HTMLElement | Window = mode === 'screen' ? window : el;
+  const edge = target instanceof HTMLElement ? target : document.documentElement;
   target.addEventListener('pointermove', onMove as EventListener, { passive: true });
-  el.addEventListener('pointerleave', clear);
+  target.addEventListener('pointercancel', clear);
+  edge.addEventListener('pointerleave', clear);
+  window.addEventListener('blur', clear);
 
   return () => {
     target.removeEventListener('pointermove', onMove as EventListener);
-    el.removeEventListener('pointerleave', clear);
+    target.removeEventListener('pointercancel', clear);
+    edge.removeEventListener('pointerleave', clear);
+    window.removeEventListener('blur', clear);
     clear();
   };
 }

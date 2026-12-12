@@ -41,13 +41,34 @@ export function buildCardSurfaceStyle(profile: ProfileConfigV1): string {
   const gradRgb = hexToRgb(profile.theme.gradientColor);
   const accentRgb = hexToRgb(profile.theme.accent);
 
-  if (profile.layout.cardStyle === 'aurora' || profile.layout.cardSurfacePattern === 'aurora') {
+  const base = `rgba(${baseRgb}, ${alpha.toFixed(3)})`;
+  const pattern = profile.layout.cardSurfacePattern;
+  // Scale detail opacity with the card: the ornament must disappear with the surface.
+  const ink = `rgba(${hexToRgb(profile.theme.text)}, ${(alpha * 0.075).toFixed(3)})`;
+  if (pattern === 'grid') {
+    return `linear-gradient(${ink} 1px, transparent 1px) center / 28px 28px, linear-gradient(90deg, ${ink} 1px, transparent 1px) center / 28px 28px, ${base}`;
+  }
+  if (pattern === 'dots') {
+    return `radial-gradient(circle, rgba(${hexToRgb(profile.theme.text)}, ${(alpha * 0.14).toFixed(3)}) 1px, transparent 1.3px) center / 14px 14px, ${base}`;
+  }
+  if (pattern === 'glow') {
+    return `radial-gradient(ellipse 75% 65% at 50% 0%, rgba(${accentRgb}, ${(alpha * 0.52).toFixed(3)}), transparent 90%), ${base}`;
+  }
+  if (pattern === 'mesh') {
+    return [
+      `radial-gradient(ellipse 78% 65% at 0% 10%, rgba(${accentRgb}, ${(alpha * 0.5).toFixed(3)}), transparent 90%)`,
+      `radial-gradient(ellipse 65% 58% at 105% 45%, rgba(${gradRgb}, ${(alpha * 0.58).toFixed(3)}), transparent 95%)`,
+      `radial-gradient(ellipse 70% 48% at 33% 110%, rgba(${hexToRgb(profile.theme.fx2)}, ${(alpha * 0.3).toFixed(3)}), transparent 90%)`,
+      base
+    ].join(', ');
+  }
+  if (pattern === 'aurora' || (pattern === 'solid' && profile.layout.cardStyle === 'aurora')) {
     return `radial-gradient(ellipse 95% 70% at 50% -15%, rgba(${accentRgb}, ${(alpha * 0.35).toFixed(3)}), transparent 62%), linear-gradient(140deg, rgba(${baseRgb}, ${alpha.toFixed(3)}), rgba(${gradRgb}, ${(alpha * 0.45).toFixed(3)}))`;
   }
-  if (profile.layout.cardSurfacePattern === 'gradient') {
+  if (pattern === 'gradient') {
     return `linear-gradient(135deg, rgba(${baseRgb}, ${alpha.toFixed(3)}), rgba(${gradRgb}, ${(alpha * 0.52).toFixed(3)}))`;
   }
-  return `rgba(${baseRgb}, ${alpha.toFixed(3)})`;
+  return base;
 }
 
 export function computeProfileStyle(profile: ProfileConfigV1): ComputedProfileStyle {
@@ -116,7 +137,7 @@ export function computeProfileStyle(profile: ProfileConfigV1): ComputedProfileSt
 
   const wrapperClasses = [
     `bio-mode-${layout.pageMode}`,
-    `bio-layout-${layout.cardLayout}`,
+    `bio-layout-${layout.cardLayout === 'cinematic-split' && layout.pageMode !== 'card' ? 'classic' : layout.cardLayout}`,
     `bio-align-${layout.alignment}`,
     `bio-cs-${layout.cardStyle}`,
     `bio-pat-${layout.cardSurfacePattern}`,

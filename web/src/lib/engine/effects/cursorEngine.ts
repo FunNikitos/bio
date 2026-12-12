@@ -58,37 +58,52 @@ export function startCursorTrail(
   color: string,
   speed: 'slow' | 'normal' | 'fast'
 ): () => void {
-  const ctx = canvas.getContext('2d');
-  if (!ctx || trail === 'none' || trail === 'oneko-cat') {
-    if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const context = canvas.getContext('2d');
+  if (!context || trail === 'none' || trail === 'oneko-cat') {
+    context?.clearRect(0, 0, canvas.width, canvas.height);
     return () => {};
   }
+  const ctx: CanvasRenderingContext2D = context;
 
   const fine = window.matchMedia?.('(pointer: fine)').matches ?? true;
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   if (!fine || reduced) return () => {};
 
-  let w = (canvas.width = window.innerWidth);
-  let h = (canvas.height = window.innerHeight);
+  let w = 0;
+  let h = 0;
   const dots: TrailDot[] = [];
   let hue = 0;
-  let lastPointer = { x: w / 2, y: h / 2 };
+  let lastPointer: { x: number; y: number } | null = null;
+  let raf = 0;
+  let previousTime: number | null = null;
+  const surface = canvas.closest('.bio-root') ?? document.documentElement;
+
+  function scheduleDraw() {
+    if (!raf && !document.hidden) raf = requestAnimationFrame(draw);
+  }
 
   const lifeFrames = speed === 'slow' ? 42 : speed === 'fast' ? 18 : 28;
 
   const onResize = () => {
-    w = canvas.width = window.innerWidth;
-    h = canvas.height = window.innerHeight;
+    w = canvas.width = canvas.clientWidth;
+    h = canvas.height = canvas.clientHeight;
+    lastPointer = null;
+    dots.length = 0;
   };
 
   const onMove = (e: PointerEvent) => {
-    lastPointer = { x: e.clientX, y: e.clientY };
+    if (e.pointerType === 'touch' || !w || !h) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    if (x < 0 || y < 0 || x > w || y > h) return;
+    lastPointer = { x, y };
     hue = (hue + 9) % 360;
     const spawnCount = trail === 'sparkles' || trail === 'embers' ? 2 : 1;
     for (let i = 0; i < spawnCount; i++) {
       dots.push({
-        x: e.clientX + (Math.random() - 0.5) * 6,
-        y: e.clientY + (Math.random() - 0.5) * 6,
+        x: x + (Math.random() - 0.5) * 6,
+        y: y + (Math.random() - 0.5) * 6,
         vx: trail === 'smoke' || trail === 'embers' ? (Math.random() - 0.5) * 1.1 : (Math.random() - 0.5) * 0.6,
         vy: trail === 'smoke' ? -0.9 : trail === 'bubbles' ? -0.7 : (Math.random() - 0.5) * 0.6,
         life: lifeFrames,
@@ -98,16 +113,31 @@ export function startCursorTrail(
       });
     }
     if (dots.length > 140) dots.splice(0, dots.length - 140);
+    scheduleDraw();
   };
 
-  window.addEventListener('resize', onResize);
-  window.addEventListener('pointermove', onMove, { passive: true });
+  const onLeave = () => {
+    lastPointer = null;
+    scheduleDraw();
+  };
 
-  let raf = 0;
-  const draw = () => {
+  const onVisibilityChange = () => {
+    if (!document.hidden) return;
+    cancelAnimationFrame(raf);
+    raf = 0;
+    previousTime = null;
+    lastPointer = null;
+    dots.length = 0;
+    ctx.clearRect(0, 0, w, h);
+  };
+
+  function draw(time: number) {
+    raf = 0;
+    const step = previousTime === null ? 1 : Math.min(3, (time - previousTime) / (1000 / 60));
+    previousTime = time;
     ctx.clearRect(0, 0, w, h);
 
-    if (trail === 'ring' || trail === 'ghost') {
+    if (lastPointer && (trail === 'ring' || trail === 'ghost')) {
       ctx.strokeStyle = color;
       ctx.globalAlpha = 0.65;
       ctx.lineWidth = 1.5;
@@ -118,9 +148,9 @@ export function startCursorTrail(
 
     for (let i = dots.length - 1; i >= 0; i--) {
       const d = dots[i];
-      d.x += d.vx;
-      d.y += d.vy;
-      d.life -= 1;
+      d.x += d.vx * step;
+      d.y += d.vy * step;
+      d.life -= step;
       if (d.life <= 0) {
         dots.splice(i, 1);
         continue;
@@ -158,13 +188,23 @@ export function startCursorTrail(
     }
 
     ctx.globalAlpha = 1;
-    raf = requestAnimationFrame(draw);
-  };
+    if (dots.length) scheduleDraw();
+    else previousTime = null;
+  }
 
-  raf = requestAnimationFrame(draw);
+  onResize();
+  const observer = new ResizeObserver(onResize);
+  observer.observe(canvas);
+  surface.addEventListener('pointermove', onMove as EventListener, { passive: true });
+  surface.addEventListener('pointerleave', onLeave);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
   return () => {
     cancelAnimationFrame(raf);
-    window.removeEventListener('resize', onResize);
-    window.removeEventListener('pointermove', onMove);
+    observer.disconnect();
+    surface.removeEventListener('pointermove', onMove as EventListener);
+    surface.removeEventListener('pointerleave', onLeave);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    ctx.clearRect(0, 0, w, h);
   };
 }

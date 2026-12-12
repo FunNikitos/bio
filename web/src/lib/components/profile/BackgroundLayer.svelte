@@ -7,9 +7,11 @@
     backgroundCss: string;
     washCss: string;
     videoPlaying: boolean;
-    videoFailed: boolean;
+    videoUrl: string;
+    motionAllowed: boolean;
     onVideoRef?: (el: HTMLVideoElement | null) => void;
-    onVideoError?: () => void;
+    onVideoError?: (url: string) => void;
+    onVideoBlocked?: () => void;
   }
 
   let {
@@ -17,9 +19,11 @@
     backgroundCss,
     washCss,
     videoPlaying,
-    videoFailed,
+    videoUrl,
+    motionAllowed,
     onVideoRef,
-    onVideoError
+    onVideoError,
+    onVideoBlocked
   }: Props = $props();
 
   let canvasEl = $state<HTMLCanvasElement | null>(null);
@@ -31,22 +35,28 @@
 
   $effect(() => {
     if (!videoEl) return;
-    videoEl.muted = profile.effects.background.videoMuted;
+    const element = videoEl;
+    element.muted = profile.effects.background.videoMuted;
     if (videoPlaying) {
-      void videoEl.play().catch(() => {});
+      void element.play().catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === 'NotAllowedError' && element === videoEl) {
+          onVideoBlocked?.();
+        }
+      });
     } else {
-      videoEl.pause();
+      element.pause();
     }
   });
 
   $effect(() => {
-    if (!canvasEl) return;
+    if (!canvasEl || !motionAllowed) return;
     return startParticleCanvas(
       canvasEl,
       profile.effects.background.particleEffect,
       profile.theme.fx1,
       profile.theme.fx2,
-      profile.effects.background.particleIntensity
+      profile.effects.background.particleIntensity,
+      profile.effects.background.particleSpeed
     );
   });
 
@@ -61,19 +71,22 @@
       aria-hidden="true"
       class="bio-bg-media {bg.fit === 'contain' ? 'fit-contain' : 'fit-cover'}"
     />
-  {:else if bg.type === 'video' && bg.mediaUrl && !videoFailed}
-    <video
-      bind:this={videoEl}
-      src={bg.mediaUrl}
-      poster={bg.posterUrl || undefined}
-      muted={bg.videoMuted}
-      playsinline
-      loop
-      preload="metadata"
-      aria-hidden="true"
-      class="bio-bg-media bio-bg-video {bg.fit === 'contain' ? 'fit-contain' : 'fit-cover'}"
-      onerror={() => onVideoError?.()}
-    ></video>
+  {:else if bg.type === 'video' && videoUrl}
+    {#key videoUrl}
+      {@const source = videoUrl}
+      <video
+        bind:this={videoEl}
+        src={source}
+        poster={bg.posterUrl || undefined}
+        muted={bg.videoMuted}
+        playsinline
+        loop
+        preload={videoPlaying ? 'metadata' : 'none'}
+        aria-hidden="true"
+        class="bio-bg-media bio-bg-video {bg.fit === 'contain' ? 'fit-contain' : 'fit-cover'}"
+        onerror={() => onVideoError?.(source)}
+      ></video>
+    {/key}
   {:else if bg.type === 'video' && bg.posterUrl}
     <img
       src={bg.posterUrl}
@@ -90,4 +103,6 @@
   <div class="bio-bg-filter"></div>
 </div>
 
-<canvas bind:this={canvasEl} class="bio-fx-canvas" aria-hidden="true"></canvas>
+{#if motionAllowed && bg.particleEffect !== 'none' && bg.particleIntensity > 0}
+  <canvas bind:this={canvasEl} class="bio-fx-canvas" aria-hidden="true"></canvas>
+{/if}

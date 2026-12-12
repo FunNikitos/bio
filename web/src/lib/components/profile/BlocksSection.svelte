@@ -185,7 +185,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
   }
-  @media (max-width: 720px) {
+  @container bio-profile (max-width: 720px) {
     .blocks-wrap.is-bento { grid-template-columns: 1fr; }
   }
   .blk-card {

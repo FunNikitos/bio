@@ -2,6 +2,7 @@
   import type { ProfileConfigV1 } from '../../schema/profile';
   import { BADGE_ICONS } from '../../schema/icons';
   import { computeProfileStyle } from '../../engine/themeCss';
+  import { chooseBackgroundVideo, COMPACT_PROFILE_WIDTH } from '../../engine/profileMedia';
   import { renderBioMarkup } from '../../engine/bioMarkdown';
   import { attachTilt } from '../../engine/effects/tilt';
   import { startAnimatedTitle, startScramble, startTypewriter } from '../../engine/effects/textEffects';
@@ -19,17 +20,28 @@
     views: number;
     likes: number;
     isPreview?: boolean;
+    previewSplash?: boolean;
     onLike?: () => void;
     onLinkClick?: (linkId: string) => void;
   }
 
-  let { profile, views, likes, isPreview = false, onLike, onLinkClick }: Props = $props();
+  let { profile, views, likes, isPreview = false, previewSplash = false, onLike, onLinkClick }: Props = $props();
 
   let entered = $state(false);
-  let cardVisible = $state(true);
+  let reducedMotion = $state(false);
+  let motionPaused = $state(false);
+  const motionSuppressed = $derived(reducedMotion || motionPaused);
+  const MOTION_KEY = 'bio.profile.motion-paused';
+  let profileRoot = $state<HTMLElement | null>(null);
+  let profileWidth = $state<number | null>(null);
+  let stage = $state<HTMLElement | null>(null);
+  let cardVisible = $state(false);
+  let entrySettled = false;
   let videoEl = $state<HTMLVideoElement | null>(null);
-  let videoPlaying = $state(false);
-  let videoFailed = $state(false);
+  let videoPreference = $state<boolean | null>(null);
+  const videoPlaying = $derived(entered && !motionPaused &&
+    profile.effects.background.type === 'video' && (videoPreference ?? !reducedMotion));
+  let failedVideos = $state.raw<ReadonlySet<string>>(new Set());
   let cursorCanvas = $state<HTMLCanvasElement | null>(null);
   let cardEl = $state<HTMLElement | null>(null);
   let toastText = $state('');
@@ -39,16 +51,41 @@
   let renderedName = $state('');
   let renderedBio = $state('');
   let activeSection = $state(0);
+  let profileSection = $state<HTMLElement | null>(null);
+  let contentSection = $state<HTMLElement | null>(null);
   let audioVolume = $state(0.6);
   let audioMuted = $state(false);
+  let spectrum = $state.raw<number[]>([]);
 
-  let nekoPos = $state({ x: 80, y: 80 });
+  let nekoPos = $state<{ x: number; y: number } | null>(null);
 
   const computed = $derived(computeProfileStyle(profile));
+  const compact = $derived(profileWidth !== null && profileWidth <= COMPACT_PROFILE_WIDTH);
+  const videoUrl = $derived(profile.effects.background.type === 'video'
+    ? chooseBackgroundVideo(profile.effects.background, profileWidth, failedVideos) : '');
+
   const needsSplash = $derived(
-    !isPreview &&
-      (profile.effects.splash.enabled || profile.meta.nsfwGate || Boolean(profile.meta.passcode))
+    isPreview
+      ? previewSplash && profile.effects.splash.enabled
+      : profile.effects.splash.enabled || profile.meta.nsfwGate || Boolean(profile.meta.passcode)
   );
+
+  $effect(() => {
+    if (isPreview) return;
+    try { motionPaused = sessionStorage.getItem(MOTION_KEY) === '1'; }
+    catch { /* The visitor can still pause movement when storage is disabled. */ }
+  });
+
+  $effect(() => {
+    const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => {
+      reducedMotion = preference.matches;
+      if (preference.matches) videoPreference = null;
+    };
+    update();
+    preference.addEventListener('change', update);
+    return () => preference.removeEventListener('change', update);
+  });
 
   $effect(() => {
     entered = !needsSplash;
@@ -57,24 +94,43 @@
   $effect(() => {
     if (!entered) {
       cardVisible = false;
+      entrySettled = false;
       return;
     }
-    const delayMs = Math.max(0, profile.layout.cardDelaySec) * 1000;
+    if (entrySettled) return;
+    const delayMs = motionSuppressed ? 0 : Math.max(0, profile.layout.cardDelaySec) * 1000;
+    const reveal = () => { entrySettled = true; cardVisible = true; };
     if (delayMs === 0) {
-      cardVisible = true;
+      reveal();
       return;
     }
-    cardVisible = false;
-    const id = window.setTimeout(() => { cardVisible = true; }, delayMs);
+    const id = window.setTimeout(reveal, delayMs);
     return () => clearTimeout(id);
   });
 
   $effect(() => {
-    videoFailed = false;
-    videoPlaying =
-      entered &&
-      profile.effects.background.type === 'video' &&
-      !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const element = profileRoot;
+    if (!element) return;
+    const update = () => { profileWidth = element.clientWidth; };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  });
+
+  $effect(() => {
+    // Reconsider failed sources when the editor chooses different media.
+    const { type, mediaUrl, mobileVideoUrl } = profile.effects.background;
+    if (type !== 'video' || mediaUrl || mobileVideoUrl) failedVideos = new Set();
+  });
+
+  $effect(() => {
+    if (!entered || profile.effects.background.type !== 'video') videoPreference = null;
+  });
+
+  $effect(() => {
+    if (!needsSplash || !entered || !stage) return;
+    stage.focus({ preventScroll: true });
   });
 
   $effect(() => {
@@ -94,13 +150,13 @@
     if (isPreview) return;
     return startAnimatedTitle(
       profile.meta.tabTitle || `@${profile.identity.username}`,
-      profile.meta.animatedTabTitle
+      profile.meta.animatedTabTitle && !motionSuppressed
     );
   });
 
   $effect(() => {
     const baseName = profile.identity.displayName || profile.identity.username || 'bio';
-    const fx = profile.effects.usernameEffect;
+    const fx = motionSuppressed || !entered ? 'none' : profile.effects.usernameEffect;
     if (fx === 'typewriter') {
       return startTypewriter(
         [baseName],
@@ -117,7 +173,7 @@
   });
 
   $effect(() => {
-    const fx = profile.effects.bioEffect;
+    const fx = motionSuppressed || !entered ? 'none' : profile.effects.bioEffect;
     const baseBio = profile.identity.bio || '';
     if (fx === 'typewriter') {
       const phrases = profile.effects.typewriter.phrases.length
@@ -138,7 +194,7 @@
   });
 
   $effect(() => {
-    if (!cardEl || profile.layout.cardLayout === 'cinematic-split') return;
+    if (!cardEl || motionSuppressed || (profile.layout.pageMode === 'card' && profile.layout.cardLayout === 'cinematic-split')) return;
     return attachTilt(
       cardEl,
       profile.layout.tiltEnabled,
@@ -148,7 +204,7 @@
   });
 
   $effect(() => {
-    if (!cursorCanvas) return;
+    if (!cursorCanvas || motionSuppressed || !entered) return;
     return startCursorTrail(
       cursorCanvas,
       profile.effects.cursor.trail,
@@ -158,21 +214,21 @@
   });
 
   $effect(() => {
-    if (profile.effects.cursor.trail !== 'oneko-cat') return;
-    const fine = window.matchMedia?.('(pointer: fine)').matches ?? true;
-    if (!fine) return;
-    let target = { x: 80, y: 80 };
-    const onMove = (e: PointerEvent) => { target = { x: e.clientX + 16, y: e.clientY + 16 }; };
-    window.addEventListener('pointermove', onMove, { passive: true });
-    const id = window.setInterval(() => {
-      nekoPos = {
-        x: nekoPos.x + (target.x - nekoPos.x) * 0.16,
-        y: nekoPos.y + (target.y - nekoPos.y) * 0.16
-      };
-    }, 30);
+    const surface = profileRoot;
+    if (motionSuppressed || !entered || !surface || profile.effects.cursor.trail !== 'oneko-cat') return;
+    if (!window.matchMedia('(pointer: fine)').matches) return;
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
+      const rect = isPreview ? surface.getBoundingClientRect() : { left: 0, top: 0 };
+      nekoPos = { x: e.clientX - rect.left + 16, y: e.clientY - rect.top + 16 };
+    };
+    const onLeave = () => { nekoPos = null; };
+    surface.addEventListener('pointermove', onMove, { passive: true });
+    surface.addEventListener('pointerleave', onLeave);
     return () => {
-      window.removeEventListener('pointermove', onMove);
-      clearInterval(id);
+      surface.removeEventListener('pointermove', onMove);
+      surface.removeEventListener('pointerleave', onLeave);
+      nekoPos = null;
     };
   });
 
@@ -182,11 +238,79 @@
     toastTimer = window.setTimeout(() => { toastText = ''; }, 3200);
   }
 
-  function handleGlobalPointerDown() {
-    if (profile.effects.cursor.clickSound !== 'none') {
+  function handleGlobalPointerDown(event: PointerEvent) {
+    if (entered && !motionPaused && event.target instanceof Node && profileRoot?.contains(event.target) && profile.effects.cursor.clickSound !== 'none') {
       playClickSound(profile.effects.cursor.clickSound, profile.effects.cursor.clickVolume);
     }
   }
+
+  $effect(() => {
+    const first = profileSection;
+    const second = contentSection;
+    if (!first || !second) return;
+    const scrollHost = profileRoot?.closest('.preview-scroll') ?? window;
+    function update() {
+      if (!first || !second) return;
+      const frame = scrollHost instanceof Element ? scrollHost.getBoundingClientRect() : null;
+      const center = frame ? frame.top + frame.height / 2 : window.innerHeight / 2;
+      activeSection = second.getBoundingClientRect().top <= center ? 1 : 0;
+    }
+    update();
+    scrollHost.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    return () => {
+      scrollHost.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
+  });
+
+  function navigateSection(index: number) {
+    const target = index === 0 ? profileSection : contentSection;
+    if (!target) return;
+    const behavior = motionSuppressed ? 'instant' : 'smooth';
+    const scrollHost = profileRoot?.closest('.preview-scroll');
+    target.focus({ preventScroll: true });
+    if (scrollHost) {
+      scrollHost.scrollTo({ top: scrollHost.scrollTop + target.getBoundingClientRect().top - scrollHost.getBoundingClientRect().top, behavior });
+    } else {
+      target.scrollIntoView({ block: 'start', behavior });
+    }
+  }
+
+  function setVideoPlaying(play: boolean) {
+    if (motionPaused) return;
+    videoPreference = play;
+    if (play && videoEl) void videoEl.play().catch(() => {});
+    else if (!play) videoEl?.pause();
+  }
+
+  function toggleMotion() {
+    motionPaused = !motionPaused;
+    if (motionPaused) videoEl?.pause();
+    else if (videoPlaying && videoEl) void videoEl.play().catch(() => {});
+    if (isPreview) return;
+    try { sessionStorage.setItem(MOTION_KEY, motionPaused ? '1' : '0'); }
+    catch { /* Runtime state still applies. */ }
+  }
+
+  function enterProfile() {
+    entered = true;
+    if (!motionSuppressed && videoEl && profile.effects.background.type === 'video') {
+      void videoEl.play().catch(() => {});
+    }
+  }
+
+  const hasAudio = $derived(profile.audio.enabled && profile.audio.tracks.length > 0);
+  const hasViewBadge = $derived(profile.analytics.showViewsBadge || profile.analytics.enableLikes);
+  const animatedText = ['rainbow', 'flow', 'shine', 'sparkle', 'glitch', 'heartbeat', 'wave', 'typewriter', 'scramble', 'chrome', 'marker', 'fade-lines'];
+  const hasMotion = $derived(Boolean(videoUrl) ||
+    profile.effects.background.particleEffect !== 'none' || profile.effects.cursor.trail !== 'none' ||
+    profile.avatar.decoration === 'aurora-halo' || profile.layout.tiltEnabled ||
+    profile.layout.borderAnimated !== 'none' || profile.layout.entranceAnimation !== 'none' ||
+    profile.layout.elementsStagger !== 'none' || profile.meta.animatedTabTitle ||
+    (profile.layout.pageMode === 'terminal' && profile.layout.terminalMode.typingSpeed > 0) ||
+    animatedText.includes(profile.effects.usernameEffect) || animatedText.includes(profile.effects.bioEffect) ||
+    (hasAudio && (profile.audio.visualizer !== 'off' || profile.audio.beatShake)));
 
   const nameFxClass = $derived(
     profile.effects.usernameEffect === 'none' ? '' : `fx-${profile.effects.usernameEffect}`
@@ -214,14 +338,18 @@
   const audioCorner = $derived(profile.layout.cornerWidgets.audio);
   const isFloat = $derived(profile.layout.cardLayout === 'float');
   const isBento = $derived(profile.layout.cardLayout === 'bento');
-  const isSplit = $derived(profile.layout.cardLayout === 'cinematic-split');
+  const isSplit = $derived(profile.layout.pageMode === 'card' && profile.layout.cardLayout === 'cinematic-split');
 </script>
 
 <svelte:window onpointerdown={handleGlobalPointerDown} />
 
 <div
+  bind:this={profileRoot}
   class="bio-root {computed.wrapperClasses.join(' ')}"
   class:is-preview={isPreview}
+  class:bio-motion-paused={motionPaused}
+  class:has-top-motion-controls={hasMotion || motionPaused}
+  class:has-video-toolbar={Boolean(videoUrl)}
   style="{computed.rootVars}; {cursorStyle}"
 >
   <BackgroundLayer
@@ -229,14 +357,18 @@
     backgroundCss={computed.backgroundCss}
     washCss={computed.washCss}
     {videoPlaying}
-    {videoFailed}
+    {videoUrl}
+    motionAllowed={entered && !motionSuppressed}
     onVideoRef={(el) => { videoEl = el; }}
-    onVideoError={() => { videoFailed = true; videoPlaying = false; }}
+    onVideoError={(url) => { failedVideos = new Set([...failedVideos, url]); }}
+    onVideoBlocked={() => { videoPreference = false; }}
   />
 
-  <canvas bind:this={cursorCanvas} class="bio-cursor-canvas" aria-hidden="true"></canvas>
+  {#if entered && !motionSuppressed && profile.effects.cursor.trail !== 'none' && profile.effects.cursor.trail !== 'oneko-cat'}
+    <canvas bind:this={cursorCanvas} class="bio-cursor-canvas" aria-hidden="true"></canvas>
+  {/if}
 
-  {#if profile.effects.cursor.trail === 'oneko-cat'}
+  {#if entered && !motionSuppressed && profile.effects.cursor.trail === 'oneko-cat' && nekoPos}
     <div
       class="oneko-cat"
       style="transform: translate3d({Math.round(nekoPos.x)}px, {Math.round(nekoPos.y)}px, 0);"
@@ -246,54 +378,49 @@
     </div>
   {/if}
 
-  {#if !entered}
+  {#if needsSplash}
     <SplashOverlay
       enabled={profile.effects.splash.enabled}
       style={profile.effects.splash.style}
       text={profile.effects.splash.text}
       subtitle={profile.effects.splash.subtitle}
       countdownSec={profile.effects.splash.countdownSec}
-      nsfwGate={profile.meta.nsfwGate}
-      passcode={profile.meta.passcode}
-      passcodeHint={profile.meta.passcodeHint}
-      onEnter={() => { entered = true; }}
+      {isPreview}
+      motionPaused={motionSuppressed}
+      nsfwGate={!isPreview && profile.meta.nsfwGate}
+      passcode={isPreview ? '' : profile.meta.passcode}
+      passcodeHint={isPreview ? '' : profile.meta.passcodeHint}
+      onEnter={enterProfile}
     />
   {/if}
 
-  <!-- Independent background video play/pause button when video bg active -->
-  {#if profile.effects.background.type === 'video' && profile.effects.background.mediaUrl && !videoFailed}
-    <div class="bio-corner top-right">
-      <button
-        type="button"
-        class="bio-pill-chip video-toggle"
-        aria-pressed={videoPlaying}
-        onclick={() => { videoPlaying = !videoPlaying; }}
-      >
-        <span>{videoPlaying ? '⏸ Пауза фона' : '▶ Видеофон'}</span>
-      </button>
+  <div class="bio-content" inert={!entered}>
+  <!-- Keep controls and owner-selected top-right widgets in one non-overlapping stack. -->
+  {#if hasMotion || motionPaused || (hasViewBadge && viewsCorner === 'top-right') || (hasAudio && audioCorner === 'top-right')}
+    <div class="bio-corner top-right motion-controls">
+      {#if hasMotion || motionPaused}
+        <div class="motion-buttons" role="group" aria-label="Движение на странице">
+          <button type="button" class="bio-pill-chip motion-toggle" aria-label="Пауза эффектов" aria-pressed={motionPaused} onclick={toggleMotion}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              {#if motionPaused}<path d="M7 4v16l13-8z" />
+              {:else}<path d="M6 4h4v16H6zm8 0h4v16h-4z" />{/if}
+            </svg>
+            <span>{motionPaused ? 'Эффекты на паузе' : 'Эффекты'}</span>
+          </button>
+          {#if videoUrl}
+            <button type="button" class="bio-pill-chip video-toggle" aria-pressed={videoPlaying} disabled={motionPaused} onclick={() => setVideoPlaying(!videoPlaying)}>
+              <span>{videoPlaying ? '⏸ Пауза фона' : '▶ Видеофон'}</span>
+            </button>
+          {/if}
+        </div>
+      {/if}
+      {#if hasViewBadge && viewsCorner === 'top-right'}{@render cornerStats()}{/if}
+      {#if hasAudio && audioCorner === 'top-right'}{@render audioWidget()}{/if}
     </div>
   {/if}
 
-  <!-- Optional Corner Views / Likes Counter -->
-  {#if (profile.analytics.showViewsBadge || profile.analytics.enableLikes) && viewsCorner !== 'inline' && viewsCorner !== 'card-bottom-left' && viewsCorner !== 'card-bottom-right' && viewsCorner !== 'hidden'}
-    <div class="bio-corner {viewsCorner}">
-      <div class="bio-pill-chip">
-        {#if profile.analytics.showViewsBadge}
-          <span>👁 {views.toLocaleString('en-US')}</span>
-        {/if}
-        {#if profile.analytics.enableLikes}
-          <button
-            type="button"
-            class="like-btn"
-            class:liked={likedLocal}
-            onclick={() => { if (!likedLocal) { likedLocal = true; onLike?.(); } }}
-            aria-label="Поставить лайк"
-          >
-            ♥ {likes + (likedLocal && isPreview ? 1 : 0)}
-          </button>
-        {/if}
-      </div>
-    </div>
+  {#if hasViewBadge && viewsCorner !== 'top-right' && viewsCorner !== 'inline' && viewsCorner !== 'card-bottom-left' && viewsCorner !== 'card-bottom-right' && viewsCorner !== 'hidden'}
+    <div class="bio-corner {viewsCorner}">{@render cornerStats()}</div>
   {/if}
 
   <!-- Independent Corner Volume Button (outside transformed card/scale shell so fixed stays on viewport) -->
@@ -322,44 +449,46 @@
   {/if}
 
   <!-- Optional Corner Audio Player -->
-  {#if profile.audio.enabled && profile.audio.tracks.length > 0 && audioCorner !== 'inline' && audioCorner !== 'detached' && audioCorner !== 'hidden'}
+  {#if hasAudio && audioCorner !== 'top-right' && audioCorner !== 'inline' && audioCorner !== 'detached' && audioCorner !== 'hidden'}
     <div class="bio-corner {audioCorner}">
-      <AudioWidget {profile} {entered} {videoEl} bind:volume={audioVolume} bind:muted={audioMuted} />
+      {@render audioWidget()}
     </div>
   {/if}
 
   {#if cardVisible}
-    <main class="bio-stage">
+    <main class="bio-stage" bind:this={stage} tabindex="-1">
       {#if isSplit}
         <div class="bio-split-grid">
           <div class="bio-split-scene" aria-hidden="true"></div>
           <div class="bio-split-content">
             <div class="bio-scale-shell bio-animate-target">
               {@render mainCardContent()}
+              {@render detachedAudio()}
             </div>
           </div>
         </div>
       {:else if profile.layout.pageMode === 'sections'}
-        <div class="bio-sections-wrap" class:is-snap={profile.layout.sectionMode.snap}>
+        <div class="bio-sections-wrap" class:is-snap={profile.layout.sectionMode.snap && !motionSuppressed}>
           {#if profile.layout.sectionMode.dotsSide !== 'hidden'}
             <nav class="sec-dots side-{profile.layout.sectionMode.dotsSide}" aria-label="Секции профиля">
-              <button type="button" class:active={activeSection === 0} aria-label="Профиль" onclick={() => { activeSection = 0; document.getElementById('bio-sec-0')?.scrollIntoView({ behavior: 'smooth' }); }}></button>
-              <button type="button" class:active={activeSection === 1} aria-label="Блоки и ссылки" onclick={() => { activeSection = 1; document.getElementById('bio-sec-1')?.scrollIntoView({ behavior: 'smooth' }); }}></button>
+              <button type="button" class:active={activeSection === 0} aria-current={activeSection === 0 ? 'location' : undefined} aria-label="Профиль" onclick={() => navigateSection(0)}></button>
+              <button type="button" class:active={activeSection === 1} aria-current={activeSection === 1 ? 'location' : undefined} aria-label="Блоки и ссылки" onclick={() => navigateSection(1)}></button>
             </nav>
           {/if}
-          <section id="bio-sec-0" class="bio-sec">
+          <section bind:this={profileSection} class="bio-sec" tabindex="-1" aria-label="Профиль">
             <div class="bio-scale-shell bio-animate-target" style={profile.layout.sectionMode.wide ? '--bio-card-w:840px' : undefined}>
               {@render mainCardContent(true)}
+              {@render detachedAudio()}
             </div>
             {#if profile.layout.sectionMode.scrollHint}
-              <a href="#bio-sec-1" class="sec-hint" onclick={() => { activeSection = 1; }}>{profile.layout.sectionMode.scrollHint} ↓</a>
+              <button type="button" class="sec-hint" onclick={() => navigateSection(1)}>{profile.layout.sectionMode.scrollHint} ↓</button>
             {/if}
           </section>
-          <section id="bio-sec-1" class="bio-sec">
+          <section bind:this={contentSection} class="bio-sec" tabindex="-1" aria-label="Блоки и ссылки">
             <div class="bio-scale-shell" style={profile.layout.sectionMode.wide ? '--bio-card-w:860px' : undefined}>
               <div class="bio-card" style="background:{computed.cardSurfaceCss}">
                 <div class="bio-card-inner">
-                  <LinksSection {profile} onTrackClick={onLinkClick} onNotify={showToast} />
+                  <LinksSection {profile} {compact} onTrackClick={onLinkClick} onNotify={showToast} />
                   <BlocksSection blocks={profile.blocks} bentoGrid={true} />
                 </div>
               </div>
@@ -368,16 +497,13 @@
         </div>
       {:else if profile.layout.pageMode === 'terminal'}
         <div class="bio-scale-shell bio-animate-target">
-          <TerminalView {profile} {views} {likes} />
+          <TerminalView {profile} {views} {likes} {compact} {identityBlock} motionPaused={motionSuppressed} onTrackClick={onLinkClick} onNotify={showToast} />
+          {@render detachedAudio(true)}
         </div>
       {:else}
         <div class="bio-scale-shell bio-animate-target">
           {@render mainCardContent()}
-          {#if audioCorner === 'detached' && profile.audio.enabled && profile.audio.tracks.length > 0}
-            <div class="detached-audio-wrap">
-              <AudioWidget {profile} {entered} {videoEl} bind:volume={audioVolume} bind:muted={audioMuted} />
-            </div>
-          {/if}
+          {@render detachedAudio()}
         </div>
       {/if}
 
@@ -387,10 +513,34 @@
     </main>
   {/if}
 
+  </div>
+
   {#if toastText}
     <div class="bio-toast" role="status">{toastText}</div>
   {/if}
 </div>
+
+{#snippet cornerStats()}
+  <div class="bio-pill-chip">
+    {#if profile.analytics.showViewsBadge}<span>👁 {views.toLocaleString('en-US')}</span>{/if}
+    {#if profile.analytics.enableLikes}
+      <button type="button" class="like-btn" class:liked={likedLocal} aria-label="Поставить лайк"
+        onclick={() => { if (!likedLocal) { likedLocal = true; onLike?.(); } }}>
+        ♥ {likes + (likedLocal && isPreview ? 1 : 0)}
+      </button>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet audioWidget()}
+  <AudioWidget {profile} {entered} {videoEl} {motionPaused} bind:volume={audioVolume} bind:muted={audioMuted} bind:spectrum />
+{/snippet}
+
+{#snippet detachedAudio(allowInline = false)}
+  {#if hasAudio && (audioCorner === 'detached' || (allowInline && audioCorner === 'inline'))}
+    <div class="detached-audio-wrap">{@render audioWidget()}</div>
+  {/if}
+{/snippet}
 
 {#snippet identityBlock()}
   {#if profile.avatar.bannerUrl}
@@ -400,20 +550,20 @@
   {/if}
 
   <header class="bio-header">
-    <ProfileAvatar {profile} />
+    <ProfileAvatar {profile} {spectrum} />
     <div class="id-text">
       <div class="id-title-row">
         {#if profile.effects.usernameEffect === 'wave'}
-          <h1 class="bio-name {nameFxClass}">
-            {#each (profile.identity.displayName || profile.identity.username).split('') as ch, idx}
-              <span class="bio-wave-ch" style="--i:{idx}">{ch === ' ' ? '\u00A0' : ch}</span>
+          <h1 class="bio-name {nameFxClass}" aria-label={profile.identity.displayName || profile.identity.username || 'bio'}>
+            {#each Array.from(profile.identity.displayName || profile.identity.username || 'bio') as ch, idx}
+              <span class="bio-wave-ch" aria-hidden="true" style="--i:{idx}">{ch === ' ' ? '\u00A0' : ch}</span>
             {/each}
           </h1>
         {:else}
-          <h1 class="bio-name {nameFxClass}" class:extra-glow={profile.effects.extraNameGlow}>
+          <h1 class="bio-name {nameFxClass}" class:extra-glow={profile.effects.extraNameGlow} aria-label={profile.identity.displayName || profile.identity.username || 'bio'}>
             {renderedName}
-            {#if profile.effects.usernameEffect === 'typewriter' && caretGlyph}
-              <span class="bio-caret">{caretGlyph}</span>
+            {#if profile.effects.usernameEffect === 'typewriter' && caretGlyph && !motionSuppressed}
+              <span class="bio-caret" aria-hidden="true">{caretGlyph}</span>
             {/if}
           </h1>
         {/if}
@@ -458,13 +608,13 @@
   {#if profile.identity.bio}
     {#if profile.effects.bioEffect === 'wave'}
       <p class="bio-copy {bioFxClass}">
-        {#each profile.identity.bio.split('') as ch, idx}
+        {#each Array.from(profile.identity.bio) as ch, idx}
           <span class="bio-wave-ch" style="--i:{idx}">{ch === ' ' ? '\u00A0' : ch}</span>
         {/each}
       </p>
     {:else if profile.effects.bioEffect === 'typewriter' || profile.effects.bioEffect === 'scramble'}
       <p class="bio-copy {bioFxClass}">
-        {renderedBio}{#if profile.effects.bioEffect === 'typewriter' && caretGlyph}<span class="bio-caret">{caretGlyph}</span>{/if}
+        {renderedBio}{#if profile.effects.bioEffect === 'typewriter' && caretGlyph && !motionSuppressed}<span class="bio-caret" aria-hidden="true">{caretGlyph}</span>{/if}
       </p>
     {:else}
       <p class="bio-copy {bioFxClass}">{@html renderBioMarkup(profile.identity.bio)}</p>
@@ -498,15 +648,54 @@
   </div>
 {/snippet}
 
+{#snippet cardDetails()}
+  {#if profile.layout.blocksBeforeLinks}
+    <BlocksSection blocks={profile.blocks} bentoGrid={isBento} />
+    <LinksSection {profile} {compact} onTrackClick={onLinkClick} onNotify={showToast} />
+  {:else}
+    <LinksSection {profile} {compact} onTrackClick={onLinkClick} onNotify={showToast} />
+    <BlocksSection blocks={profile.blocks} bentoGrid={isBento} />
+  {/if}
+{/snippet}
+
+{#snippet inlineAudio()}
+  {#if hasAudio && audioCorner === 'inline'}
+    <div class="inline-audio">{@render audioWidget()}</div>
+  {/if}
+{/snippet}
+
+{#snippet inlineStats()}
+  {#if viewsCorner === 'inline' && hasViewBadge}
+    <div class="inline-stats">
+      {#if profile.analytics.showViewsBadge}<span>👁 {views.toLocaleString('en-US')}</span>{/if}
+      {#if profile.analytics.enableLikes}
+        <button type="button" class="like-btn" class:liked={likedLocal} aria-label="Поставить лайк"
+          onclick={() => { if (!likedLocal) { likedLocal = true; onLike?.(); } }}>
+          ♥ {likes + (likedLocal && isPreview ? 1 : 0)}
+        </button>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
 {#snippet mainCardContent(heroOnly = false)}
+  {@const variant = profile.layout.cardLayout}
+  {@const hasDetails = profile.links.items.some((item) => item.visible) || profile.blocks.some((block) => block.visible) ||
+    (hasAudio && audioCorner === 'inline')}
+  {@const usesPanels = !heroOnly && hasDetails && (variant === 'horizon' || variant === 'stacked')}
   {#if isFloat}
     <div bind:this={cardEl} class="bio-float-stack">
       <section class="bio-island" style="background:{computed.cardSurfaceCss}">
-        <div class="bio-card-inner">{@render identityBlock()}</div>
+        <div class="bio-card-inner">
+          {@render identityBlock()}
+          {#if hasAudio && audioCorner === 'inline'}
+            <div class="inline-audio">{@render audioWidget()}</div>
+          {/if}
+        </div>
       </section>
       {#if !heroOnly && profile.links.items.some((i) => i.visible)}
         <section class="bio-island" style="background:{computed.cardSurfaceCss}">
-          <LinksSection {profile} onTrackClick={onLinkClick} onNotify={showToast} />
+          <LinksSection {profile} {compact} onTrackClick={onLinkClick} onNotify={showToast} />
         </section>
       {/if}
       {#if !heroOnly && profile.blocks.some((b) => b.visible)}
@@ -519,34 +708,25 @@
     <article
       bind:this={cardEl}
       class="bio-card"
+      class:has-layout-panels={usesPanels}
       class:has-card-views={(profile.analytics.showViewsBadge || profile.analytics.enableLikes) && (viewsCorner === 'card-bottom-left' || viewsCorner === 'card-bottom-right')}
       style="background:{computed.cardSurfaceCss}"
     >
-      <div class="bio-card-inner">
-        {@render identityBlock()}
-
-        {#if !heroOnly}
-          {#if profile.layout.blocksBeforeLinks}
-            <BlocksSection blocks={profile.blocks} bentoGrid={isBento} />
-            <LinksSection {profile} onTrackClick={onLinkClick} onNotify={showToast} />
-          {:else}
-            <LinksSection {profile} onTrackClick={onLinkClick} onNotify={showToast} />
-            <BlocksSection blocks={profile.blocks} bentoGrid={isBento} />
-          {/if}
-          {#if audioCorner === 'inline' && profile.audio.enabled && profile.audio.tracks.length > 0}
-            <div class="inline-audio"><AudioWidget {profile} {entered} {videoEl} bind:volume={audioVolume} bind:muted={audioMuted} /></div>
-          {/if}
-        {/if}
-
-        {#if viewsCorner === 'inline' && (profile.analytics.showViewsBadge || profile.analytics.enableLikes)}
-          <div class="inline-stats">
-            {#if profile.analytics.showViewsBadge}<span>👁 {views.toLocaleString('en-US')}</span>{/if}
-            {#if profile.analytics.enableLikes}
-              <button type="button" class="like-btn" class:liked={likedLocal} onclick={() => { if (!likedLocal) { likedLocal = true; onLike?.(); } }}>
-                ♥ {likes + (likedLocal && isPreview ? 1 : 0)}
-              </button>
-            {/if}
+      <div class="bio-card-inner" class:is-horizon={usesPanels && variant === 'horizon'} class:is-stacked={usesPanels && variant === 'stacked'}>
+        {#if usesPanels}
+          <div class="layout-identity">
+            {@render identityBlock()}
+            {@render inlineStats()}
           </div>
+          <div class="layout-details">
+            {@render cardDetails()}
+            {@render inlineAudio()}
+          </div>
+        {:else}
+          {@render identityBlock()}
+          {#if !heroOnly}{@render cardDetails()}{/if}
+          {@render inlineAudio()}
+          {@render inlineStats()}
         {/if}
       </div>
 
@@ -565,6 +745,31 @@
 {/snippet}
 
 <style>
+  .has-layout-panels { container: bio-card-layout / inline-size; }
+  .layout-identity, .layout-details {
+    display: flex; flex-direction: column; min-width: 0; gap: 14px;
+  }
+  .is-horizon .layout-details, .is-stacked .layout-details {
+    border-top: 1px solid color-mix(in srgb, var(--bio-text) 17%, transparent);
+    padding-top: 16px;
+  }
+  .is-stacked .layout-details {
+    border-radius: calc(var(--bio-card-radius, 24px) * .68);
+    padding: 14px;
+    background: color-mix(in srgb, var(--bio-text) 5%, transparent);
+  }
+  @container bio-card-layout (min-width: 470px) {
+    .bio-card-inner.is-horizon {
+      display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 5fr); align-items: center;
+      gap: 22px;
+    }
+    .is-horizon .layout-details {
+      align-self: stretch; justify-content: center;
+      border-top: 0; border-inline-start: 1px solid color-mix(in srgb, var(--bio-text) 17%, transparent);
+      padding-block-start: 0; padding-inline-start: 22px;
+    }
+    .is-horizon :global(.bio-banner) { margin: 0 0 8px; border-radius: 12px; }
+  }
   .id-text { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
   .id-title-row { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; }
   .bio-layout-compact .id-title-row,
@@ -669,16 +874,55 @@
   .like-btn { background: transparent; border: none; padding: 0; cursor: pointer; font-weight: 600; }
   .like-btn.liked { color: #fb7185; }
 
-  .video-toggle { cursor: pointer; font-weight: 600; }
+  @container bio-profile (max-width: 600px) {
+    .bio-root.bio-mode-terminal.has-top-motion-controls .bio-stage {
+      padding-block-start: max(72px, calc(env(safe-area-inset-top) + 64px));
+    }
+    .bio-root.bio-mode-terminal.has-video-toolbar .bio-stage {
+      padding-block-start: max(116px, calc(env(safe-area-inset-top) + 108px));
+    }
+  }
 
+  .motion-controls { align-items: flex-end; gap: 6px; z-index: 31; }
+  .motion-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  .motion-toggle, .video-toggle { cursor: pointer; font-weight: 600; min-height: 36px; }
+  .motion-toggle svg { width: 14px; height: 14px; fill: currentColor; flex: none; }
+  .motion-toggle[aria-pressed="true"] { border-color: var(--bio-accent); }
+  .video-toggle:disabled { opacity: .48; cursor: default; }
+  @container bio-profile (max-width: 600px) {
+    .motion-buttons { max-width: min(230px, calc(100cqw - 86px)); }
+    .motion-toggle, .video-toggle { min-height: 44px; }
+  }
+
+  :global(html:has(.bio-root:not(.is-preview) .bio-sections-wrap.is-snap)),
+  :global(.preview-scroll:has(.bio-sections-wrap.is-snap)) { scroll-snap-type: y proximity; }
+  @media (prefers-reduced-motion: reduce) {
+    :global(html:has(.bio-root:not(.is-preview) .bio-sections-wrap.is-snap)),
+    :global(.preview-scroll:has(.bio-sections-wrap.is-snap)) { scroll-snap-type: none; }
+  }
   .bio-sections-wrap { width: 100%; }
-  .bio-sec { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; position: relative; }
-  .sec-dots { position: fixed; top: 50%; transform: translateY(-50%); z-index: 30; display: flex; flex-direction: column; gap: 10px; }
-  .sec-dots.side-right { right: 18px; }
-  .sec-dots.side-left { left: 18px; }
-  .sec-dots button { width: 10px; height: 10px; border-radius: 50%; border: none; background: rgba(255, 255, 255, 0.35); cursor: pointer; padding: 0; }
-  .sec-dots button.active { background: var(--bio-accent); transform: scale(1.25); }
-  .sec-hint { color: var(--bio-text-muted); text-decoration: none; font-size: 0.86rem; }
+  .bio-sec { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; position: relative; }
+  .bio-sec:focus { outline: none; }
+  .is-snap .bio-sec { scroll-snap-align: start; }
+  .sec-dots { position: fixed; top: 50%; transform: translateY(-50%); z-index: 30; display: flex; flex-direction: column; gap: 4px; }
+  .sec-dots.side-right { right: 12px; }
+  .sec-dots.side-left { left: 12px; }
+  .sec-dots button {
+    display: grid; place-items: center; width: 34px; height: 34px;
+    background: color-mix(in srgb, var(--bio-card-color) 85%, transparent);
+    border: 1px solid color-mix(in srgb, var(--bio-text) 18%, transparent);
+    border-radius: 50%; cursor: pointer; padding: 0;
+  }
+  .sec-dots button::after {
+    content: ''; width: 8px; height: 8px; border-radius: 50%;
+    background: color-mix(in srgb, var(--bio-text) 45%, transparent);
+  }
+  .sec-dots button.active::after { background: var(--bio-accent); outline: 1px solid var(--bio-text); outline-offset: 3px; }
+  .sec-hint { color: var(--bio-text); background: transparent; padding: 7px 12px; border: 1px solid currentColor; border-radius: 99px; font-size: .85rem; cursor: pointer; }
+  @container bio-profile (max-width: 600px) {
+    .sec-dots { top: auto; bottom: max(10px, env(safe-area-inset-bottom)); transform: none; flex-direction: row; }
+    .sec-dots button { width: 44px; height: 44px; }
+  }
 
   .oneko-cat {
     position: fixed;

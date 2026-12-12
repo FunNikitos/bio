@@ -4,18 +4,32 @@
 
   interface Props {
     profile: ProfileConfigV1;
+    compact?: boolean;
     onTrackClick?: (linkId: string) => void;
     onNotify?: (msg: string) => void;
   }
 
-  let { profile, onTrackClick, onNotify }: Props = $props();
+  let { profile, compact = false, onTrackClick, onNotify }: Props = $props();
+  const linkStyle = $derived(compact && profile.links.mobileLinkStyle && profile.links.mobileLinkStyle !== 'inherit'
+    ? profile.links.mobileLinkStyle : profile.links.linkStyle);
   let confirmLink = $state<ProfileLinkItem | null>(null);
+  const randomOrder = new Map<string, number>();
+
+  function showWarning(dialog: HTMLDialogElement) {
+    // The top layer escapes transformed/scrolling cards and traps focus until closed.
+    dialog.showModal();
+    return { destroy: () => dialog.close() };
+  }
 
   const visibleLinks = $derived.by(() => {
     const items = profile.links.items.filter((i) => i.visible);
     if (!profile.links.randomizeOrder) return items;
     const pinned = items.filter((i) => i.pinned);
     const rest = items.filter((i) => !i.pinned);
+    for (const link of rest) {
+      if (!randomOrder.has(link.id)) randomOrder.set(link.id, Math.random());
+    }
+    rest.sort((a, b) => randomOrder.get(a.id)! - randomOrder.get(b.id)!);
     return [...pinned, ...rest];
   });
 
@@ -40,7 +54,7 @@
 
 {#if visibleLinks.length > 0}
   <div
-    class="bio-links style-{profile.links.linkStyle} align-{profile.links.align}"
+    class="bio-links style-{linkStyle} align-{profile.links.align}"
   >
     {#each visibleLinks as item (item.id)}
       {@const platform = findPlatform(item.platform)}
@@ -53,6 +67,10 @@
         class="bio-link-item ico-{profile.links.iconStyle}"
         style="--item-color:{iconColor}; --item-glow:{glow};"
         title={item.label}
+        aria-label={linkStyle === 'icons'
+          ? (item.label || platform.label) + (item.mode === 'copy' ? ', копировать' : item.is18Plus ? ', 18+' : '')
+          : undefined}
+        aria-haspopup={item.mode !== 'copy' && item.is18Plus ? 'dialog' : undefined}
         onclick={(e) => activateLink(item, e)}
       >
         <span class="link-icon-box">
@@ -65,10 +83,10 @@
           {/if}
         </span>
 
-        {#if profile.links.linkStyle !== 'icons'}
+        {#if linkStyle !== 'icons'}
           <span class="link-text">
             <span class="link-title">{item.label || platform.label}</span>
-            {#if item.subtitle && (profile.links.linkStyle === 'cards' || profile.links.linkStyle === 'minimal')}
+            {#if item.subtitle && (linkStyle === 'cards' || linkStyle === 'minimal')}
               <span class="link-sub">{item.subtitle}</span>
             {/if}
           </span>
@@ -84,22 +102,22 @@
 {/if}
 
 {#if confirmLink}
-  <div class="link-18-modal" role="dialog" aria-modal="true" aria-label="Предупреждение о переходе">
+  <dialog class="link-18-modal" use:showWarning onclose={() => { confirmLink = null; }} aria-label="Предупреждение о переходе">
     <div class="link-18-card">
       <h3>Внешняя ссылка 18+</h3>
       <p>Вы переходите по ссылке «{confirmLink.label}» ({confirmLink.url}). Продолжить?</p>
       <div class="link-18-actions">
-        <button type="button" class="btn-cancel" onclick={() => { confirmLink = null; }}>Отмена</button>
+        <button type="button" class="btn-cancel" onclick={(e) => e.currentTarget.closest('dialog')?.close()}>Отмена</button>
         <a
           href={confirmLink.url}
           target="_blank"
           rel="noopener noreferrer"
           class="btn-go"
-          onclick={() => { confirmLink = null; }}
+          onclick={(e) => e.currentTarget.closest('dialog')?.close()}
         >Открыть</a>
       </div>
     </div>
-  </div>
+  </dialog>
 {/if}
 
 <style>
@@ -231,14 +249,17 @@
   }
 
   .link-18-modal {
-    position: fixed;
-    inset: 0;
-    z-index: 9400;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    margin: auto;
+    width: min(380px, calc(100% - 32px));
+    color: #f8fafc;
+    border-radius: 18px;
+  }
+  .link-18-modal::backdrop {
     background: rgba(0, 0, 0, 0.75);
     backdrop-filter: blur(8px);
-    display: grid;
-    place-items: center;
-    padding: 20px;
   }
   .link-18-card {
     background: #12121a;
@@ -250,10 +271,10 @@
   }
   .link-18-card h3 { margin: 0 0 8px; font-size: 1.05rem; }
   .link-18-card p { margin: 0 0 16px; font-size: 0.9rem; opacity: 0.8; word-break: break-word; }
-  .link-18-actions { display: flex; justify-content: flex-end; gap: 10px; }
+  .link-18-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
   .btn-cancel,
   .btn-go {
-    padding: 8px 14px;
+    padding: 10px 14px;
     border-radius: 10px;
     border: 1px solid rgba(255, 255, 255, 0.18);
     background: transparent;
@@ -261,8 +282,12 @@
     cursor: pointer;
   }
   .btn-go {
-    background: var(--bio-accent);
-    border-color: transparent;
+    background: color-mix(in srgb, var(--bio-accent) 40%, #12121a);
+    border-color: var(--bio-accent);
     color: #fff;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .bio-link-item { transition: none; }
+    .bio-link-item:hover, .style-icons .bio-link-item:hover { transform: none; }
   }
 </style>

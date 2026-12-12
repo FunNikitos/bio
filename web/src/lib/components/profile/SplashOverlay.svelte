@@ -1,6 +1,8 @@
 <script lang="ts">
   interface Props {
     enabled: boolean;
+    isPreview?: boolean;
+    motionPaused?: boolean;
     style: 'blur-curtain' | 'radial-dark' | 'slit-curtain';
     text: string;
     subtitle: string;
@@ -13,6 +15,8 @@
 
   let {
     enabled,
+    isPreview = false,
+    motionPaused = false,
     style,
     text,
     subtitle,
@@ -25,6 +29,8 @@
 
   let remaining = $state(0);
   let opening = $state(false);
+  let closed = $state(false);
+  let dialog = $state<HTMLDivElement | null>(null);
   let passInput = $state('');
   let passError = $state('');
   let nsfwAccepted = $state(false);
@@ -39,8 +45,23 @@
     return () => clearInterval(id);
   });
 
+  $effect(() => {
+    if (!dialog || opening) return;
+    (dialog.querySelector<HTMLElement>('input, button:not(:disabled)') || dialog).focus();
+  });
+
+  $effect(() => {
+    if (!opening) return;
+    if (motionPaused || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      closed = true;
+      return;
+    }
+    const timer = window.setTimeout(() => { closed = true; }, style === 'slit-curtain' ? 450 : 300);
+    return () => window.clearTimeout(timer);
+  });
+
   function tryEnter() {
-    if (remaining > 0) return;
+    if (remaining > 0 || opening) return;
     if (nsfwGate && !nsfwAccepted) return;
     if (passcode && passInput.trim() !== passcode) {
       passError = 'Неверный код доступа';
@@ -52,12 +73,16 @@
   }
 </script>
 
-{#if enabled || nsfwGate || passcode}
+{#if !closed && (enabled || nsfwGate || passcode)}
   <div
     class="bio-splash {style}"
     class:is-opening={opening}
+    class:is-preview={isPreview}
+    bind:this={dialog}
+    inert={opening}
+    tabindex="-1"
     role="dialog"
-    aria-modal="true"
+    aria-modal={!isPreview}
     aria-label="Экран входа"
   >
     {#if style === 'slit-curtain'}
@@ -84,11 +109,12 @@
             type="password"
             class="splash-input"
             bind:value={passInput}
+            aria-label="Код доступа"
             placeholder="Введите код..."
             onkeydown={(e) => e.key === 'Enter' && tryEnter()}
           />
           {#if passError}
-            <p class="splash-error">{passError}</p>
+            <p class="splash-error" role="alert">{passError}</p>
           {/if}
         {/if}
 
@@ -121,6 +147,7 @@
     padding: 24px;
     transition: opacity 0.28s ease;
   }
+  .bio-splash.is-preview { position: absolute; }
   .bio-splash.blur-curtain {
     background: rgba(6, 6, 12, 0.72);
     backdrop-filter: blur(22px);
@@ -152,6 +179,9 @@
     opacity: 0.7;
     transition: opacity 0.25s ease;
   }
+  .is-opening { pointer-events: none; }
+  .is-opening .splash-inner { opacity: 0; }
+  .splash-inner { transition: opacity 0.18s ease; }
   .is-opening .slit-left { transform: translateX(-100%); }
   .is-opening .slit-right { transform: translateX(100%); }
   .is-opening .slit-line { opacity: 0; }
@@ -234,5 +264,9 @@
     margin: 0;
     color: #fda4af;
     font-size: 0.85rem;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .bio-splash, .slit-half, .slit-line, .splash-inner, .splash-trigger { transition: none; }
+    .splash-trigger:hover:not(:disabled) { transform: none; }
   }
 </style>

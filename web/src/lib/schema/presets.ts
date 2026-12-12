@@ -54,7 +54,215 @@ export function resolveFontStack(fontId: string, customFontName?: string): strin
   return BUILTIN_FONTS.find((f) => f.id === fontId)?.stack ?? `"${fontId}", system-ui, sans-serif`;
 }
 
-export const SKIN_PRESETS: ThemePreset[] = [
+// A look is composed on a neutral profile, never on top of the last look's
+// incidental defaults. applyAppearance() then merges it with the owner's data.
+const skinTemplates: ThemePreset[] = [
+  {
+    id: 'silver-current',
+    name: 'Silver Current',
+    subtitle: 'Кинематографичная карточка с холодным металлом и анимированной рамкой',
+    sourceHint: 'bio / Cinematic',
+    apply: (p) => ({
+      ...p,
+      layout: {
+        ...p.layout, pageMode: 'card', cardLayout: 'cinematic-split', cardStyle: 'frosted',
+        cardSurfacePattern: 'mesh', cardWidth: 620, cardRadius: 24, cardBlur: 14, cardOpacity: 84,
+        borderWidth: 1, borderStyle: 'subtle', borderAnimated: 'single-line', tiltEnabled: false,
+        entranceAnimation: 'fade', elementsStagger: 'building-blocks',
+        cornerWidgets: { views: 'inline', audio: 'inline' }
+      },
+      avatar: { ...p.avatar, size: 96, shape: 'rounded', decoration: 'none', frameStyle: 'thin' },
+      theme: {
+        ...p.theme, presetId: 'silver-current', accent: '#a4e1f4', text: '#edf5fe',
+        background: '#0e1722', cardColor: '#182736', gradientColor: '#294457', iconColor: '#baedfc',
+        fx1: '#95e5f6', fx2: '#bcc8f4', fontFamily: 'Inter', usernameFontFamily: 'Space Grotesk',
+        usernameSize: 44, usernameWeight: 700, letterSpacing: -0.035
+      },
+      effects: {
+        ...p.effects, usernameEffect: 'chrome', effectColor1: '#eaf5ff', effectColor2: '#7fa7cd', extraNameGlow: false,
+        cursor: { ...p.effects.cursor, trail: 'none' },
+        background: {
+          ...p.effects.background, type: 'linear', color1: '#06101c', color2: '#29495d', gradientAngle: 145,
+          filter: 'grain', particleEffect: 'ribbons', particleSpeed: 0.4, particleIntensity: 0.65,
+          dim: 12, washStrength: 0
+        }
+      },
+      links: { ...p.links, linkStyle: 'outline', iconStyle: 'plain', glowIcons: false, monochromeIcons: true },
+      badges: { ...p.badges, glow: false }
+    })
+  },
+  {
+    id: 'signal-desk',
+    name: 'Signal Desk',
+    subtitle: 'Тёплый терминал с крупными командами и ссылками',
+    sourceHint: 'bio / Terminal',
+    apply: (p) => ({
+      ...p,
+      layout: {
+        ...p.layout, pageMode: 'terminal', cardLayout: 'classic', cardStyle: 'outlined',
+        cardWidth: 780, cardRadius: 18, borderStyle: 'solid', entranceAnimation: 'fade',
+        elementsStagger: 'none', tiltEnabled: false, terminalMode: { ...p.layout.terminalMode, theme: 'amber', typingSpeed: 8 },
+        cornerWidgets: { views: 'inline', audio: 'detached' }
+      },
+      avatar: { ...p.avatar, size: 72, shape: 'square', decoration: 'none', frameStyle: 'none' },
+      theme: {
+        ...p.theme, presetId: 'signal-desk', accent: '#ffd68f', text: '#fff3d4',
+        background: '#1b100b', cardColor: '#261b10', gradientColor: '#61401c',
+        iconColor: '#ffc876', fx1: '#f7a640', fx2: '#ffde8a',
+        fontFamily: 'JetBrains Mono', usernameFontFamily: 'JetBrains Mono', usernameSize: 34, usernameWeight: 700
+      },
+      effects: {
+        ...p.effects, usernameEffect: 'marker', effectColor1: '#784a20', effectColor2: '#b76c2b', extraNameGlow: false,
+        cursor: { ...p.effects.cursor, trail: 'none' },
+        background: {
+          ...p.effects.background, type: 'radial', color1: '#311b0d', color2: '#100b0b',
+          filter: 'grain', particleEffect: 'embers', particleSpeed: 0.5, particleIntensity: 0.5, washStrength: 0
+        }
+      },
+      links: { ...p.links, linkStyle: 'minimal', iconStyle: 'plain', glowIcons: false, monochromeIcons: true },
+      badges: { ...p.badges, glow: false }
+    })
+  },
+  {
+    id: 'paper-studio',
+    name: 'Paper Studio',
+    subtitle: 'Светлое портфолио с подписями к ссылкам',
+    sourceHint: 'bio / Portfolio',
+    apply: (p) => ({
+      ...p,
+      layout: {
+        ...p.layout, cardLayout: 'compact', cardStyle: 'classic', cardSurfacePattern: 'solid',
+        cardWidth: 620, cardOpacity: 98, cardBlur: 0, cardRadius: 10,
+        borderStyle: 'solid', borderWidth: 1, tiltEnabled: false, entranceAnimation: 'fade',
+        elementsStagger: 'none', cornerWidgets: { views: 'inline', audio: 'inline' }
+      },
+      avatar: { ...p.avatar, size: 80, shape: 'square', decoration: 'none', frameStyle: 'none' },
+      theme: {
+        ...p.theme, presetId: 'paper-studio', accent: '#934527', text: '#302c27',
+        background: '#e5ddd1', cardColor: '#fffcf5', gradientColor: '#dbb99e',
+        iconColor: '#794127', fx1: '#9a5230', fx2: '#776c60',
+        fontFamily: 'Inter', usernameFontFamily: 'Georgia', usernameSize: 36, usernameWeight: 400,
+        letterSpacing: -0.035
+      },
+      effects: {
+        ...p.effects,
+        background: {
+          ...p.effects.background, type: 'linear', color1: '#ece6db', color2: '#ccb99f', gradientAngle: 155,
+          filter: 'grain', particleEffect: 'none', dim: 0, washStrength: 0
+        },
+        usernameEffect: 'none', extraNameGlow: false,
+        cursor: { ...p.effects.cursor, trail: 'none' }
+      },
+      badges: { ...p.badges, glow: false, monochrome: true, boxStyle: 'none' },
+      links: { ...p.links, linkStyle: 'minimal', iconStyle: 'plain', iconSizePx: 32, glowIcons: false, monochromeIcons: true }
+    })
+  },
+  {
+    id: 'glacier-code',
+    name: 'Glacier Code',
+    subtitle: 'Проекты и виджеты в двух колонках',
+    sourceHint: 'bio / Maker',
+    apply: (p) => ({
+      ...p,
+      layout: {
+        ...p.layout, cardLayout: 'bento', cardStyle: 'outlined', cardSurfacePattern: 'grid',
+        cardWidth: 800, cardRadius: 14, cardOpacity: 92, cardBlur: 8, tiltEnabled: false,
+        borderStyle: 'solid', borderAnimated: 'two-corners', entranceAnimation: 'cascade',
+        elementsStagger: 'building-blocks', blocksBeforeLinks: true
+      },
+      avatar: { ...p.avatar, size: 88, shape: 'hexagon', decoration: 'none', frameStyle: 'none' },
+      theme: {
+        ...p.theme, presetId: 'glacier-code', accent: '#79f2dd', text: '#eef7ff',
+        background: '#030d16', cardColor: '#081826', gradientColor: '#105264', iconColor: '#acecfa',
+        fx1: '#78e5ff', fx2: '#5cffc5', fontFamily: 'Inter', usernameFontFamily: 'JetBrains Mono',
+        usernameSize: 30, usernameWeight: 700, letterSpacing: -0.025
+      },
+      effects: {
+        ...p.effects,
+        background: {
+          ...p.effects.background, type: 'linear', color1: '#03101c', color2: '#123c47', gradientAngle: 150,
+          filter: 'dots', particleEffect: 'prisms', particleIntensity: 0.9, particleSpeed: 0.65,
+          dim: 10, washStrength: 0
+        },
+        usernameEffect: 'gradient', effectColor1: '#c4f4ff', effectColor2: '#60f2d4', extraNameGlow: false,
+        cursor: { ...p.effects.cursor, trail: 'ring', trailColor: '#79f2dd' }
+      },
+      badges: { ...p.badges, glow: false, monochrome: true, boxStyle: 'each-box' },
+      links: { ...p.links, linkStyle: 'pills', iconStyle: 'outline', iconSizePx: 32, glowIcons: false, monochromeIcons: true }
+    })
+  },
+  {
+    id: 'velvet-radio',
+    name: 'Velvet Radio',
+    subtitle: 'Музыка, обложка и мягкие огни',
+    sourceHint: 'bio / Music',
+    apply: (p) => ({
+      ...p,
+      layout: {
+        ...p.layout, cardLayout: 'float', cardStyle: 'frosted', cardSurfacePattern: 'gradient',
+        cardWidth: 476, cardRadius: 32, cardOpacity: 85, cardBlur: 24,
+        borderWidth: 1, borderStyle: 'subtle', tiltEnabled: false, entranceAnimation: 'zoom',
+        elementsStagger: 'rise-up', cornerWidgets: { views: 'bottom-left', audio: 'detached' }
+      },
+      avatar: { ...p.avatar, size: 124, shape: 'circle', decoration: 'none', frameStyle: 'gradient' },
+      theme: {
+        ...p.theme, presetId: 'velvet-radio', accent: '#ffc796', text: '#fff3ec',
+        background: '#1e081d', cardColor: '#2c0f22', gradientColor: '#842844',
+        iconColor: '#ffe2c4', fx1: '#ff879c', fx2: '#ffbd70',
+        fontFamily: 'Onest', usernameFontFamily: 'Playfair Display', usernameSize: 42, usernameWeight: 700
+      },
+      effects: {
+        ...p.effects,
+        background: {
+          ...p.effects.background, type: 'radial', color1: '#170917', color2: '#8f2f47',
+          filter: 'vignette', particleEffect: 'bokeh', particleIntensity: 1.1, particleSpeed: 0.55,
+          dim: 15, colorWash: '#180b17', washStrength: 25
+        },
+        usernameEffect: 'flow', effectColor1: '#ffb2b8', effectColor2: '#ffe0a6', extraNameGlow: false,
+        cursor: { ...p.effects.cursor, trail: 'sparkles', trailColor: '#ffc796' }
+      },
+      audio: { ...p.audio, visualizer: 'waveform' },
+      badges: { ...p.badges, glow: false, monochrome: true },
+      links: { ...p.links, linkStyle: 'icons', iconStyle: 'circle', iconSizePx: 44, glowIcons: false, monochromeIcons: true }
+    })
+  },
+  {
+    id: 'tidal-atlas',
+    name: 'Tidal Atlas',
+    subtitle: 'Обложка и отдельный экран для историй',
+    sourceHint: 'bio / Journal',
+    apply: (p) => ({
+      ...p,
+      layout: {
+        ...p.layout, pageMode: 'sections', cardLayout: 'classic', cardStyle: 'frosted',
+        cardSurfacePattern: 'solid', cardWidth: 680, cardRadius: 36, cardOpacity: 76,
+        cardBlur: 14, borderWidth: 1, borderStyle: 'subtle', tiltEnabled: false,
+        entranceAnimation: 'blur', elementsStagger: 'rise-up',
+        sectionMode: { ...p.layout.sectionMode, wide: false, dotsSide: 'right' },
+        cornerWidgets: { views: 'inline', audio: 'detached' }
+      },
+      avatar: { ...p.avatar, size: 112, shape: 'rounded', decoration: 'none', frameStyle: 'thin' },
+      theme: {
+        ...p.theme, presetId: 'tidal-atlas', accent: '#a4f6df', text: '#eafffb',
+        background: '#022027', cardColor: '#092831', gradientColor: '#14847d',
+        iconColor: '#bcfff0', fx1: '#6bead9', fx2: '#9ec8ff',
+        fontFamily: 'Georgia', usernameFontFamily: 'Space Grotesk',
+        usernameSize: 38, usernameWeight: 800, bioSize: 'large', letterSpacing: -0.04
+      },
+      effects: {
+        ...p.effects,
+        background: {
+          ...p.effects.background, type: 'linear', color1: '#125e69', color2: '#031622', gradientAngle: 175,
+          filter: 'none', particleEffect: 'ripples', particleIntensity: 0.9, particleSpeed: 0.7,
+          dim: 10, colorWash: '#001523', washStrength: 25
+        },
+        usernameEffect: 'none', extraNameGlow: false,
+        cursor: { ...p.effects.cursor, trail: 'bubbles', trailColor: '#8ee5dd' }
+      },
+      badges: { ...p.badges, boxStyle: 'none', monochrome: true, glow: false },
+      links: { ...p.links, linkStyle: 'cards', iconStyle: 'soft', iconSizePx: 36, glowIcons: false, monochromeIcons: true }
+    })
+  },
   {
     id: 'aurora-glass',
     name: 'Aurora Glass',
@@ -135,7 +343,7 @@ export const SKIN_PRESETS: ThemePreset[] = [
         ...p.effects,
         background: { ...p.effects.background, type: 'linear', color1: '#040711', color2: '#0d1b32', gradientAngle: 165, filter: 'vignette', particleEffect: 'diagonal-rain', dim: 20 },
         usernameEffect: 'sparkle',
-        bioEffect: 'typewriter'
+        bioEffect: 'shine'
       }
     })
   },
@@ -174,8 +382,8 @@ export const SKIN_PRESETS: ThemePreset[] = [
       },
       effects: {
         ...p.effects,
-        background: { ...p.effects.background, type: 'linear', color1: '#fce7f3', color2: '#ede9fe', gradientAngle: 135, filter: 'none', particleEffect: 'sakura', dim: 0 },
-        usernameEffect: 'gradient',
+        background: { ...p.effects.background, type: 'linear', color1: '#fce7f3', color2: '#ede9fe', gradientAngle: 135, filter: 'none', particleEffect: 'sakura', dim: 0, washStrength: 0 },
+        usernameEffect: 'gradient', effectColor1: '#84204a', effectColor2: '#642779',
         bioEffect: 'none'
       }
     })
@@ -466,3 +674,66 @@ export const SKIN_PRESETS: ThemePreset[] = [
     })
   }
 ];
+
+function applyAppearance(owner: ProfileConfigV1, look: ProfileConfigV1): ProfileConfigV1 {
+  const bg = owner.effects.background;
+  const media = bg.type === 'image' || bg.type === 'video';
+  const layout = look.layout;
+  const corners = owner.layout.cornerWidgets;
+  return {
+    ...owner,
+    layout: {
+      ...layout,
+      terminalMode: { ...layout.terminalMode, promptName: owner.layout.terminalMode.promptName },
+      sectionMode: { ...layout.sectionMode, scrollHint: owner.layout.sectionMode.scrollHint },
+      cornerWidgets: {
+        views: corners.views === 'hidden' ? 'hidden' : layout.cornerWidgets.views,
+        audio: corners.audio === 'hidden' ? 'hidden' : layout.cornerWidgets.audio
+      }
+    },
+    theme: {
+      ...look.theme,
+      customFontUrl: owner.theme.customFontUrl,
+      customFontName: owner.theme.customFontName
+    },
+    avatar: {
+      ...owner.avatar,
+      size: look.avatar.size,
+      shape: look.avatar.shape,
+      frameStyle: look.avatar.frameStyle,
+      frameColor: look.theme.accent,
+      decoration: owner.avatar.decoration === 'custom' ? 'custom' : look.avatar.decoration
+    },
+    links: {
+      ...look.links, mobileLinkStyle: owner.links.mobileLinkStyle,
+      randomizeOrder: owner.links.randomizeOrder, items: owner.links.items
+    },
+    badges: { ...look.badges, items: owner.badges.items },
+    audio: {
+      ...owner.audio,
+      showCornerVolume: owner.audio.showCornerVolume || (!owner.audio.tracks.length && look.audio.showCornerVolume),
+      visualizer: look.theme.presetId === 'velvet-radio' ? look.audio.visualizer : owner.audio.visualizer
+    },
+    effects: {
+      ...look.effects,
+      typewriter: owner.effects.typewriter,
+      splash: { ...owner.effects.splash, style: look.effects.splash.style },
+      cursor: {
+        ...owner.effects.cursor,
+        trail: look.effects.cursor.trail,
+        trailColor: look.effects.cursor.trailColor
+      },
+      background: {
+        ...look.effects.background,
+        type: media ? bg.type : look.effects.background.type,
+        mediaUrl: bg.mediaUrl, mobileVideoUrl: bg.mobileVideoUrl, posterUrl: bg.posterUrl,
+        videoMuted: bg.videoMuted, videoOpacity: bg.videoOpacity, mediaBlur: bg.mediaBlur, fit: bg.fit
+      }
+    }
+  };
+}
+
+export const SKIN_PRESETS: ThemePreset[] = skinTemplates.map((template) => ({
+  ...template,
+  apply: (current) => applyAppearance(current, template.apply(createDefaultProfile()))
+}));

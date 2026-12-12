@@ -112,7 +112,7 @@
     <button type="button" class="adm-btn" onclick={() => addLink('website')}>+ Ссылка</button>
   </div>
 
-  <div class="adm-grid3">
+  <div class="adm-grid2">
     <label>Вид ссылок
       <select bind:value={draft.links.linkStyle} onchange={onMutate}>
         <option value="icons">Только иконки</option>
@@ -120,6 +120,16 @@
         <option value="minimal">Minimal</option>
         <option value="outline">Outline</option>
         <option value="cards">Cards</option>
+      </select>
+    </label>
+    <label>Вид ссылок на телефоне
+      <select bind:value={draft.links.mobileLinkStyle} onchange={onMutate}>
+        <option value="inherit">Как на компьютере</option>
+        <option value="icons">Только иконки</option>
+        <option value="pills">Плашки</option>
+        <option value="minimal">Список</option>
+        <option value="outline">Контур</option>
+        <option value="cards">Карточки</option>
       </select>
     </label>
     <label>Стиль иконки
@@ -206,7 +216,7 @@
         <option value="off">Выкл</option>
         <option value="bars">Живые столбики</option>
         <option value="waveform">Звуковая волна</option>
-        <option value="ring">Кольцо / импульс</option>
+        <option value="ring">Кольцо вокруг аватара</option>
       </select>
     </label>
     <label>Громкость по умолчанию: {draft.audio.defaultVolume}%
